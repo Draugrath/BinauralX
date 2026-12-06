@@ -1,0 +1,343 @@
+#include "PCH.h"
+#include "Hrtf.h"
+#include "Binaural.h"
+#include "Settings.h"
+
+#include <X3DAudio.h>
+
+namespace Hrtf
+{
+	namespace
+	{
+		struct DSPSettings
+		{
+			float*        matrix;
+			float*        delays;
+			std::uint32_t src;
+			std::uint32_t dst;
+			float         lpfDirect;
+			float         lpfReverb;
+			float         reverbLevel;
+			float         doppler;
+			float         angle;
+			float         distance;
+		};
+
+#pragma pack(push, 1)
+		struct EffectDescriptor
+		{
+			::IUnknown*   effect;
+			BOOL          initialState;
+			std::uint32_t outputChannels;
+		};
+		struct EffectChain
+		{
+			std::uint32_t           count;
+			const EffectDescriptor* descriptors;
+		};
+#pragma pack(pop)
+		static_assert(sizeof(EffectChain) == 12 && sizeof(EffectDescriptor) == 16);
+
+		using Calculate_t = void (*)(const void*, const X3DAUDIO_LISTENER*, const X3DAUDIO_EMITTER*, std::uint32_t, DSPSettings*);
+		using CoCreateInstance_t = HRESULT(__stdcall*)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*);
+		using CreateMasteringVoice_t = HRESULT(__stdcall*)(void*, void**, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const void*);
+		using CreateSourceVoice_t = HRESULT(__stdcall*)(void*, void**, const WAVEFORMATEX*, std::uint32_t, float, void*, const void*, const EffectChain*);
+		using GetDeviceDetails_t = HRESULT(__stdcall*)(void*, std::uint32_t, void*);
+		using SetOutputMatrix_t = HRESULT(__stdcall*)(void*, void*, std::uint32_t, std::uint32_t, const float*, std::uint32_t);
+		using DestroyVoice_t = void(__stdcall*)(void*);
+
+		constexpr std::uint32_t kCalculateMatrix = 0x1;
+		constexpr std::uint32_t kGameChannels = 6;
+		constexpr std::uint32_t kOut = 3;
+		constexpr std::size_t   kGetDeviceDetails = 4;
+		constexpr std::size_t   kCreateSourceVoice = 8;
+		constexpr std::size_t   kCreateMasteringVoice = 10;
+		constexpr std::size_t   kSetOutputMatrix = 16;
+		constexpr std::size_t   kDestroyVoice = 18;
+		constexpr double        kFront = 81.0 / 275.0, kCentre = 229.0 / 1100.0, kRearSame = 277.0 / 1100.0, kRearOther = 17.0 / 110.0;
+		constexpr double        kBinauralLevel = 0.70710678118654752;
+
+		constexpr GUID kXAudio2{ 0x5a508685, 0xa254, 0x4fba, { 0x9b, 0x82, 0x9a, 0x24, 0xb0, 0x03, 0x06, 0xaf } };
+		constexpr GUID kXAudio2Debug{ 0xdb05ea35, 0x0329, 0x4d4b, { 0xa5, 0x3a, 0x6d, 0xea, 0xd0, 0x3d, 0x38, 0x52 } };
+		constexpr GUID kIXAudio2{ 0x8bcf1f58, 0x9fe7, 0x4583, { 0x8a, 0xc6, 0xe2, 0xad, 0xc4, 0x65, 0xc8, 0xbb } };
+		bool           Same(const GUID& a, const GUID& b) { return std::memcmp(&a, &b, sizeof(GUID)) == 0; }
+
+		Calculate_t            g_next{ nullptr };
+		CoCreateInstance_t     g_coCreateInstance{ nullptr };
+		CreateMasteringVoice_t g_createMasteringVoice{ nullptr };
+		CreateSourceVoice_t    g_createSourceVoice{ nullptr };
+		void*                  g_engine{ nullptr };
+		void*                  g_master{ nullptr };
+		std::atomic<bool>      g_active{ false };
+
+		struct VoiceClass
+		{
+			void**            vtable;
+			SetOutputMatrix_t setOutputMatrix;
+			DestroyVoice_t    destroyVoice;
+		};
+		std::mutex                                          g_lock;
+		std::vector<VoiceClass>                             g_classes;
+		std::unordered_map<void*, Binaural::Effect*>        g_voices;
+
+		struct Pending
+		{
+			bool  valid;
+			float x, y, z;
+		};
+		thread_local Pending t_pending{};
+
+		std::atomic<std::uint64_t> g_calcs{ 0 }, g_binauralSets{ 0 }, g_plainSets{ 0 }, g_otherSets{ 0 }, g_nullDest{ 0 }, g_voicesMade{ 0 }, g_voicesFailed{ 0 };
+		std::atomic<std::int64_t>  g_lastLog{ 0 };
+
+		void LogSummary()
+		{
+			if (!Settings::GetSingleton().log) {
+				return;
+			}
+			const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+			auto       last = g_lastLog.load(std::memory_order_relaxed);
+			if (now - last < std::chrono::duration_cast<std::chrono::steady_clock::duration>(10s).count() || !g_lastLog.compare_exchange_strong(last, now)) {
+				return;
+			}
+			const auto c = Binaural::TakeCounters();
+			std::size_t live = 0;
+			{
+				std::scoped_lock guard(g_lock);
+				live = g_voices.size();
+			}
+			logger::info("Last 10 s: {} 3D calculations, {} binaural updates, {} plain updates, {} other sends ({} without destination); voices with the effect {} live, {} made, {} failed; "
+						 "{:.1f} s binaural audio, {:.1f} s passed through; effect locks {} ({} not binaural); effect time {:.1f} ms ({:.3f} % of one core)",
+				g_calcs.exchange(0), g_binauralSets.exchange(0), g_plainSets.exchange(0), g_otherSets.exchange(0), g_nullDest.exchange(0), live, g_voicesMade.load(), g_voicesFailed.load(),
+				c.binauralFrames / 48000.0, c.passFrames / 48000.0, c.locks, c.badLocks, c.effectMs, c.effectMs / 100.0);
+			logger::info("Sample rates of new effects (sound file -> effect): {}", Binaural::TakeRates());
+		}
+
+		void Normalize(float& x, float& y, float& z)
+		{
+			const float len = std::sqrt(x * x + y * y + z * z);
+			if (len < 1e-6f) {
+				x = 0.0f, y = 0.0f, z = -1.0f;
+				return;
+			}
+			x /= len, y /= len, z /= len;
+		}
+
+		void CalculateThunk(const void* a_instance, const X3DAUDIO_LISTENER* a_listener, const X3DAUDIO_EMITTER* a_emitter, std::uint32_t a_flags, DSPSettings* a_dsp)
+		{
+			g_next(a_instance, a_listener, a_emitter, a_flags, a_dsp);
+			t_pending.valid = false;
+			if (!g_active.load(std::memory_order_relaxed) || !(a_flags & kCalculateMatrix) || !a_dsp || !a_listener || !a_emitter || a_dsp->src != 1 || a_dsp->dst != kGameChannels) {
+				return;
+			}
+			const auto& f = a_listener->OrientFront;
+			const auto& t = a_listener->OrientTop;
+			const X3DAUDIO_VECTOR r{ t.y * f.z - t.z * f.y, t.z * f.x - t.x * f.z, t.x * f.y - t.y * f.x };
+			const X3DAUDIO_VECTOR d{ a_emitter->Position.x - a_listener->Position.x, a_emitter->Position.y - a_listener->Position.y, a_emitter->Position.z - a_listener->Position.z };
+			float x = d.x * r.x + d.y * r.y + d.z * r.z;
+			float y = d.x * t.x + d.y * t.y + d.z * t.z;
+			float z = -(d.x * f.x + d.y * f.y + d.z * f.z);
+			Normalize(x, y, z);
+			t_pending = { true, x, y, z };
+			g_calcs.fetch_add(1, std::memory_order_relaxed);
+		}
+
+		VoiceClass* ClassOf(void* a_voice)
+		{
+			auto** vtable = *static_cast<void***>(a_voice);
+			for (auto& c : g_classes) {
+				if (c.vtable == vtable) {
+					return &c;
+				}
+			}
+			return nullptr;
+		}
+
+		template <class T>
+		T PatchSlot(void** a_vtable, std::size_t a_slot, void* a_thunk)
+		{
+			DWORD old{};
+			VirtualProtect(&a_vtable[a_slot], sizeof(void*), PAGE_EXECUTE_READWRITE, &old);
+			const auto original = reinterpret_cast<T>(a_vtable[a_slot]);
+			a_vtable[a_slot] = a_thunk;
+			VirtualProtect(&a_vtable[a_slot], sizeof(void*), old, &old);
+			return original;
+		}
+
+		HRESULT __stdcall SetOutputMatrixThunk(void* a_voice, void* a_dest, std::uint32_t a_srcCh, std::uint32_t a_dstCh, const float* a_matrix, std::uint32_t a_op)
+		{
+			SetOutputMatrix_t  original{ nullptr };
+			Binaural::Effect*  effect{ nullptr };
+			{
+				std::scoped_lock guard(g_lock);
+				const auto*      c = ClassOf(a_voice);
+				original = c ? c->setOutputMatrix : nullptr;
+				if (const auto it = g_voices.find(a_voice); it != g_voices.end()) {
+					effect = it->second;
+				}
+			}
+			if (!original) {
+				return E_FAIL;
+			}
+			if (!effect || !a_matrix || a_dstCh == 0 || a_dstCh > 64) {
+				return original(a_voice, a_dest, a_srcCh, a_dstCh, a_matrix, a_op);
+			}
+			std::array<float, kOut * 64> m{};
+			const bool                   master = a_dest == g_master || a_dest == nullptr;
+			if (!a_dest) {
+				g_nullDest.fetch_add(1, std::memory_order_relaxed);
+			}
+			if (master && t_pending.valid && a_dstCh == kGameChannels) {
+				const double fl = a_matrix[0 * a_srcCh], fr = a_matrix[1 * a_srcCh], c = a_matrix[2 * a_srcCh], bl = a_matrix[4 * a_srcCh], br = a_matrix[5 * a_srcCh];
+				const double foldLeft = kFront * fl + kCentre * c + kRearSame * bl + kRearOther * br;
+				const double foldRight = kFront * fr + kCentre * c + kRearSame * br + kRearOther * bl;
+				const double gain = std::sqrt(foldLeft * foldLeft + foldRight * foldRight) * kBinauralLevel / kFront;
+				m[0 * kOut + 0] = static_cast<float>(gain);
+				m[1 * kOut + 1] = static_cast<float>(gain);
+				m[3 * kOut + 2] = a_matrix[3 * a_srcCh];
+				Binaural::SetDirection(effect, true, t_pending.x, t_pending.y, t_pending.z);
+				t_pending.valid = false;
+				g_binauralSets.fetch_add(1, std::memory_order_relaxed);
+			} else {
+				if (master) {
+					Binaural::SetDirection(effect, false, 0.0f, 0.0f, -1.0f);
+					g_plainSets.fetch_add(1, std::memory_order_relaxed);
+				} else {
+					g_otherSets.fetch_add(1, std::memory_order_relaxed);
+				}
+				for (std::uint32_t d = 0; d < a_dstCh; ++d) {
+					m[d * kOut + 2] = a_matrix[d * a_srcCh];
+				}
+			}
+			LogSummary();
+			return original(a_voice, a_dest, kOut, a_dstCh, m.data(), a_op);
+		}
+
+		void __stdcall DestroyVoiceThunk(void* a_voice)
+		{
+			DestroyVoice_t    original{ nullptr };
+			Binaural::Effect* effect{ nullptr };
+			{
+				std::scoped_lock guard(g_lock);
+				const auto*      c = ClassOf(a_voice);
+				original = c ? c->destroyVoice : nullptr;
+				if (const auto it = g_voices.find(a_voice); it != g_voices.end()) {
+					effect = it->second;
+					g_voices.erase(it);
+				}
+			}
+			if (original) {
+				original(a_voice);
+			}
+			Binaural::Release(effect);
+		}
+
+		HRESULT __stdcall CreateSourceVoiceThunk(void* a_engine, void** a_voice, const WAVEFORMATEX* a_format, std::uint32_t a_flags, float a_maxRatio, void* a_callback, const void* a_sends,
+			const EffectChain* a_chain)
+		{
+			const bool mono = a_format && a_format->nChannels == 1;
+			const bool chainMono = !a_chain || !a_chain->count || !a_chain->descriptors || a_chain->descriptors[a_chain->count - 1].outputChannels == 1;
+			if (!g_active.load() || !mono || !chainMono) {
+				return g_createSourceVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
+			}
+			auto* const effect = Binaural::Create();
+			if (!effect) {
+				return g_createSourceVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
+			}
+			Binaural::SetFileRate(effect, a_format->nSamplesPerSec);
+			std::vector<EffectDescriptor> descriptors;
+			if (a_chain && a_chain->count && a_chain->descriptors) {
+				descriptors.assign(a_chain->descriptors, a_chain->descriptors + a_chain->count);
+			}
+			descriptors.push_back({ Binaural::AsUnknown(effect), TRUE, kOut });
+			const EffectChain chain{ static_cast<std::uint32_t>(descriptors.size()), descriptors.data() };
+			auto              result = g_createSourceVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, &chain);
+			if (FAILED(result) || !a_voice || !*a_voice) {
+				Binaural::Release(effect);
+				if (g_voicesFailed.fetch_add(1) < 5) {
+					logger::error("Source voice with the effect failed (0x{:X}); made without it", static_cast<std::uint32_t>(result));
+				}
+				return g_createSourceVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
+			}
+			{
+				std::scoped_lock guard(g_lock);
+				if (!ClassOf(*a_voice)) {
+					auto** vtable = *static_cast<void***>(*a_voice);
+					g_classes.push_back({ vtable, PatchSlot<SetOutputMatrix_t>(vtable, kSetOutputMatrix, reinterpret_cast<void*>(SetOutputMatrixThunk)),
+						PatchSlot<DestroyVoice_t>(vtable, kDestroyVoice, reinterpret_cast<void*>(DestroyVoiceThunk)) });
+					logger::info("Source voice class {} hooked", g_classes.size());
+				}
+				g_voices[*a_voice] = effect;
+			}
+			g_voicesMade.fetch_add(1, std::memory_order_relaxed);
+			return result;
+		}
+
+		HRESULT __stdcall CreateMasteringVoiceThunk(void* a_engine, void** a_voice, std::uint32_t a_channels, std::uint32_t a_rate, std::uint32_t a_flags, std::uint32_t a_device, const void* a_chain)
+		{
+			std::array<std::byte, 2048> details{};
+			const auto                  get = reinterpret_cast<GetDeviceDetails_t>((*static_cast<void***>(a_engine))[kGetDeviceDetails]);
+			std::uint16_t               channels{};
+			std::uint32_t               rate{};
+			const auto                  hr = get(a_engine, a_device, details.data());
+			if (SUCCEEDED(hr)) {
+				std::memcpy(&channels, details.data() + 1028 + 2, sizeof(channels));
+				std::memcpy(&rate, details.data() + 1028 + 4, sizeof(rate));
+			}
+			const auto result = g_createMasteringVoice(a_engine, a_voice, a_channels, a_rate, a_flags, a_device, a_chain);
+			if (FAILED(result) || !a_voice || !*a_voice) {
+				return result;
+			}
+			g_master = *a_voice;
+			const bool on = SUCCEEDED(hr) && channels == 2 && a_channels == kGameChannels;
+			g_active.store(on);
+			logger::info("Game mix {} channels, device {} channels {} Hz: {}", a_channels, channels, rate, on ? "binaural on for mono 3D sounds" : "nothing changed (not a stereo device)");
+			return result;
+		}
+
+		HRESULT __stdcall CoCreateInstanceThunk(REFCLSID a_clsid, LPUNKNOWN a_outer, DWORD a_context, REFIID a_iid, LPVOID* a_out)
+		{
+			const auto result = g_coCreateInstance(a_clsid, a_outer, a_context, a_iid, a_out);
+			if (SUCCEEDED(result) && a_out && *a_out && !g_engine && (Same(a_clsid, kXAudio2) || Same(a_clsid, kXAudio2Debug)) && Same(a_iid, kIXAudio2)) {
+				g_engine = *a_out;
+				auto** vtable = *static_cast<void***>(g_engine);
+				g_createMasteringVoice = PatchSlot<CreateMasteringVoice_t>(vtable, kCreateMasteringVoice, reinterpret_cast<void*>(CreateMasteringVoiceThunk));
+				g_createSourceVoice = PatchSlot<CreateSourceVoice_t>(vtable, kCreateSourceVoice, reinterpret_cast<void*>(CreateSourceVoiceThunk));
+				logger::info("XAudio2 created: voice creation hooked");
+			}
+			return result;
+		}
+
+		std::filesystem::path PhononPath()
+		{
+			HMODULE self{ nullptr };
+			GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&PhononPath), &self);
+			std::wstring buffer(MAX_PATH, L'\0');
+			const auto   size = GetModuleFileNameW(self, buffer.data(), static_cast<DWORD>(buffer.size()));
+			buffer.resize(size);
+			return std::filesystem::path(buffer).parent_path() / "BinauralX" / "phonon.dll";
+		}
+	}
+
+	void Install()
+	{
+		if (!Binaural::Initialize(PhononPath())) {
+			logger::error("Nothing installed");
+			return;
+		}
+		const auto create = SKSE::PatchIAT(CoCreateInstanceThunk, "ole32.dll", "CoCreateInstance");
+		if (!create) {
+			logger::error("CoCreateInstance import not found, nothing installed");
+			return;
+		}
+		g_coCreateInstance = reinterpret_cast<CoCreateInstance_t>(create);
+		const auto calculate = SKSE::PatchIAT(CalculateThunk, "X3DAudio1_7.dll", "X3DAudioCalculate");
+		if (!calculate) {
+			SKSE::PatchIAT(create, "ole32.dll", "CoCreateInstance");
+			logger::error("X3DAudioCalculate import not found, nothing installed");
+			return;
+		}
+		g_next = reinterpret_cast<Calculate_t>(calculate);
+		logger::info("Installed: X3DAudioCalculate and CoCreateInstance imports");
+	}
+}
