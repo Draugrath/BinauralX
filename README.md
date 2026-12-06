@@ -1,7 +1,6 @@
 # BinauralX
 
-An SKSE plugin that adds HRTF to every 3D sound in the game for headphones, using Steam Audio. It keeps the game's own
-5.1 mix and the real x3daudio1_7.dll, so the loudness, distance volume, reverb, filters and Doppler stay vanilla
+An SKSE plugin that adds HRTF using Steam Audio library.
 
 Supports Skyrim SE and AE up to 1.7.104
 
