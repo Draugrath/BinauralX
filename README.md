@@ -2,7 +2,7 @@
 
 An SKSE plugin that adds HRTF using Steam Audio library.
 
-Supports Skyrim SE and AE up to 1.7.104
+Supports Skyrim SE and AE up to 1.7.104, and Skyrim VR
 
 ## Building
 
