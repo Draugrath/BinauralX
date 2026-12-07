@@ -1,5 +1,6 @@
 #include "PCH.h"
 #include "Binaural.h"
+#include "Settings.h"
 
 namespace Binaural
 {
@@ -64,7 +65,7 @@ namespace Binaural
 			IPLHRTFSettings  settings{};
 			settings.type = IPL_HRTFTYPE_DEFAULT;
 			settings.volume = 1.0f;
-			settings.normType = IPL_HRTFNORMTYPE_NONE;
+			settings.normType = Settings::GetSingleton().rmsNormalization ? IPL_HRTFNORMTYPE_RMS : IPL_HRTFNORMTYPE_NONE;
 			IPLHRTF    hrtf{ nullptr };
 			const auto err = iplHRTFCreate(g_context, &audio, &settings, &hrtf);
 			if (err != IPL_STATUS_SUCCESS) {

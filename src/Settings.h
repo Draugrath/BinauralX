@@ -29,13 +29,16 @@ public:
 				enabled = on;
 			} else if (key == "bLog") {
 				log = on;
+			} else if (key == "bRMSNormalization") {
+				rmsNormalization = on;
 			}
 		}
-		logger::info("Settings: enabled {}, log {}", enabled, log);
+		logger::info("Settings: enabled {}, log {}, RMS normalization {}", enabled, log, rmsNormalization);
 	}
 
 	bool enabled{ true };
 	bool log{ true };
+	bool rmsNormalization{ false };
 
 private:
 	static std::string Trim(std::string a_text)
