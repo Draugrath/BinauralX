@@ -31,14 +31,17 @@ public:
 				log = on;
 			} else if (key == "bRMSNormalization") {
 				rmsNormalization = on;
+			} else if (key == "fSpatialBlend") {
+				spatialBlend = std::clamp(std::strtof(value.c_str(), nullptr), 0.0f, 1.0f);
 			}
 		}
-		logger::info("Settings: enabled {}, log {}, RMS normalization {}", enabled, log, rmsNormalization);
+		logger::info("Settings: enabled {}, log {}, RMS normalization {}, spatial blend {:.2f}", enabled, log, rmsNormalization, spatialBlend);
 	}
 
 	bool enabled{ true };
 	bool log{ true };
 	bool rmsNormalization{ false };
+	float spatialBlend{ 1.0f };
 
 private:
 	static std::string Trim(std::string a_text)

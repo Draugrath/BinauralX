@@ -244,7 +244,7 @@ namespace Binaural
 			IPLBinauralEffectParams params{};
 			params.direction = { d.x, d.y, d.z };
 			params.interpolation = IPL_HRTFINTERPOLATION_BILINEAR;
-			params.spatialBlend = 1.0f;
+			params.spatialBlend = Settings::GetSingleton().spatialBlend;
 			params.hrtf = current;
 			params.peakDelays = nullptr;
 			tail = iplBinauralEffectApply(effect, &params, &inBuf, &outBuf) == IPL_AUDIOEFFECTSTATE_TAILREMAINING;
