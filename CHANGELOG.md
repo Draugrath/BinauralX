@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the project uses [Semantic Versioning](https://semver.org/).
+
+## [1.0.2] - 2026-12-07
+
+### Added
+- `fSpatialBlend` INI setting: blends the spatialized (binaural) sound with the original sound. `1.0` (default) is fully
+  spatialized, `0.0` is close to the original. Values are clamped to 0.0-1.0.
+
+### Changed
+- INI: each setting's description now uses Steam Audio's own wording, a blank line separates every entry, and `bLog`
+  moved to the end of the file.
+- Log: the settings line also shows the spatial blend value.
+
+## [1.0.1] - 2026-12-07
+
+### Added
+- `bRMSNormalization` INI setting (default `false`): Steam Audio's root-mean-square HRTF normalization, for a more even
+  volume between directions.
+
+### Changed
+- Log: the settings line also shows whether RMS normalization is on.
+
+## [1.0.0] - 2026-12-06
+
+First public release.
+
+### Added
+- HRTF (binaural 3D sound for headphones) on every mono 3D sound, using Steam Audio 4.8.1 and its built-in HRTF.
+- The game's own mix is kept: distance volume, reverb, filters and Doppler stay vanilla. Stereo sounds are not changed.
+- Turns on only when the game mixes in 5.1 and the Windows output device is stereo; otherwise nothing is changed and the
+  log says why.
+- INI settings `bEnabled` and `bLog` (a summary every 10 seconds: binaural audio time, sounds processed, CPU use).
+- Skyrim SE and AE (up to 1.7.104) and Skyrim VR builds.
+
+[1.0.2]: https://github.com/Draugrath/BinauralX/compare/057f761...42dc8be
+[1.0.1]: https://github.com/Draugrath/BinauralX/compare/bb3561a...057f761
+[1.0.0]: https://github.com/Draugrath/BinauralX/commit/bb3561a
