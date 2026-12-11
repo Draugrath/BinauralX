@@ -7,10 +7,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 - `fHRTFVolume` INI setting: Steam Audio's volume correction factor for the HRTF data. `1.0` (default) uses the HRTF data
-  without any change; `0.5` makes binaural sounds about 6 dB quieter. Negative values are treated as `0.0`.
+  without any change; `0.5` makes binaural sounds about 6 dB quieter and `2.0` about 6 dB louder. There is no upper
+  limit; negative values are treated as `0.0`.
 
 ### Removed
-- `fSpatialBlend` INI setting. Binaural sounds are always fully spatialized, as with the old default of `1.0`.
+- `fSpatialBlend` INI setting. Values between `0.0` and `1.0` mix the original and binaural sound, which are slightly
+  out of time with each other; this cuts dips into the tone (comb filtering), measured up to about 10 dB for sounds to
+  the side and rear. Binaural sounds are now always fully spatialized, as with the old default of `1.0`.
 
 ### Changed
 - Log: the settings line shows the HRTF volume instead of the spatial blend value.
