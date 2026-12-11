@@ -64,7 +64,7 @@ namespace Binaural
 			IPLAudioSettings audio{ static_cast<IPLint32>(a_rate), static_cast<IPLint32>(a_frames) };
 			IPLHRTFSettings  settings{};
 			settings.type = IPL_HRTFTYPE_DEFAULT;
-			settings.volume = 1.0f;
+			settings.volume = Settings::GetSingleton().hrtfVolume;
 			settings.normType = Settings::GetSingleton().rmsNormalization ? IPL_HRTFNORMTYPE_RMS : IPL_HRTFNORMTYPE_NONE;
 			IPLHRTF    hrtf{ nullptr };
 			const auto err = iplHRTFCreate(g_context, &audio, &settings, &hrtf);
@@ -244,7 +244,7 @@ namespace Binaural
 			IPLBinauralEffectParams params{};
 			params.direction = { d.x, d.y, d.z };
 			params.interpolation = IPL_HRTFINTERPOLATION_BILINEAR;
-			params.spatialBlend = Settings::GetSingleton().spatialBlend;
+			params.spatialBlend = 1.0f;
 			params.hrtf = current;
 			params.peakDelays = nullptr;
 			tail = iplBinauralEffectApply(effect, &params, &inBuf, &outBuf) == IPL_AUDIOEFFECTSTATE_TAILREMAINING;

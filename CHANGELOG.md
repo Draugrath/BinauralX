@@ -3,6 +3,18 @@
 All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.3] - 2026-12-11
+
+### Added
+- `fHRTFVolume` INI setting: Steam Audio's volume correction factor for the HRTF data. `1.0` (default) uses the HRTF data
+  without any change; `0.5` makes binaural sounds about 6 dB quieter. Negative values are treated as `0.0`.
+
+### Removed
+- `fSpatialBlend` INI setting. Binaural sounds are always fully spatialized, as with the old default of `1.0`.
+
+### Changed
+- Log: the settings line shows the HRTF volume instead of the spatial blend value.
+
 ## [1.0.2] - 2026-12-07
 
 ### Added
@@ -35,6 +47,7 @@ First public release.
 - INI settings `bEnabled` and `bLog` (a summary every 10 seconds: binaural audio time, sounds processed, CPU use).
 - Skyrim SE and AE (up to 1.7.104) and Skyrim VR builds.
 
+[1.0.3]: https://github.com/Draugrath/BinauralX/compare/42dc8be...main
 [1.0.2]: https://github.com/Draugrath/BinauralX/compare/057f761...42dc8be
 [1.0.1]: https://github.com/Draugrath/BinauralX/compare/bb3561a...057f761
 [1.0.0]: https://github.com/Draugrath/BinauralX/commit/bb3561a

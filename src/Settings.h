@@ -31,17 +31,17 @@ public:
 				log = on;
 			} else if (key == "bRMSNormalization") {
 				rmsNormalization = on;
-			} else if (key == "fSpatialBlend") {
-				spatialBlend = std::clamp(std::strtof(value.c_str(), nullptr), 0.0f, 1.0f);
+			} else if (key == "fHRTFVolume") {
+				hrtfVolume = (std::max)(std::strtof(value.c_str(), nullptr), 0.0f);
 			}
 		}
-		logger::info("Settings: enabled {}, log {}, RMS normalization {}, spatial blend {:.2f}", enabled, log, rmsNormalization, spatialBlend);
+		logger::info("Settings: enabled {}, log {}, RMS normalization {}, HRTF volume {:.2f}", enabled, log, rmsNormalization, hrtfVolume);
 	}
 
 	bool enabled{ true };
 	bool log{ true };
 	bool rmsNormalization{ false };
-	float spatialBlend{ 1.0f };
+	float hrtfVolume{ 1.0f };
 
 private:
 	static std::string Trim(std::string a_text)
