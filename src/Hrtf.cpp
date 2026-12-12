@@ -129,14 +129,39 @@ namespace Hrtf
 			x /= len, y /= len, z /= len;
 		}
 
-		Binaural::Distance DistanceFor(float a_units, float a_rangeUnits)
+		std::optional<float> FadeStart(const X3DAUDIO_EMITTER& a_emitter)
+		{
+			const auto* const curve = a_emitter.pVolumeCurve;
+			if (!curve) {
+				return a_emitter.CurveDistanceScaler;
+			}
+			if (!curve->pPoints || curve->PointCount == 0) {
+				return std::nullopt;
+			}
+			std::uint32_t peak = 0;
+			for (std::uint32_t i = 1; i < curve->PointCount; ++i) {
+				if (curve->pPoints[i].DSPSetting >= curve->pPoints[peak].DSPSetting) {
+					peak = i;
+				}
+			}
+			if (peak + 1 == curve->PointCount) {
+				return std::nullopt;
+			}
+			return curve->pPoints[peak].Distance * a_emitter.CurveDistanceScaler;
+		}
+
+		Binaural::Distance DistanceFor(float a_units, const X3DAUDIO_EMITTER& a_emitter)
 		{
 			const float strength = Settings::GetSingleton().distanceEffect.load(std::memory_order_relaxed);
 			if (strength <= 0.0f) {
 				return {};
 			}
+			const auto fade = FadeStart(a_emitter);
+			if (!fade) {
+				return {};
+			}
 			const float metres = a_units / kUnitsPerMetre;
-			const float start = (std::max)(kDistanceStart, a_rangeUnits / kUnitsPerMetre * kDistanceStartOfRange);
+			const float start = (std::max)({ kDistanceStart, a_emitter.CurveDistanceScaler / kUnitsPerMetre * kDistanceStartOfRange, *fade / kUnitsPerMetre });
 			return { metres > start ? std::pow(start / metres, strength) : 1.0f, true };
 		}
 
@@ -155,7 +180,7 @@ namespace Hrtf
 			float y = d.x * t.x + d.y * t.y + d.z * t.z;
 			float z = -(d.x * f.x + d.y * f.y + d.z * f.z);
 			Normalize(x, y, z);
-			t_pending = { true, x, y, z, DistanceFor(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), a_emitter->CurveDistanceScaler) };
+			t_pending = { true, x, y, z, DistanceFor(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), *a_emitter) };
 			g_calcs.fetch_add(1, std::memory_order_relaxed);
 		}
 
