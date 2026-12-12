@@ -10,6 +10,9 @@ its own license.
 - CommonLibSSE-NG (https://github.com/alandtse/CommonLibSSE-NG): GPL-3.0-or-later with the Modding Exception and
   GPL-3.0 Linking Exception. Based on CommonLibSSE, Copyright (c) 2018 Ryan-rsm-McKenzie, MIT License.
 - spdlog (https://github.com/gabime/spdlog): Copyright (c) 2016 Gabi Melman, MIT License.
+- SKSE Menu Framework API (https://github.com/QTR-Modding/SKSE-Menu-Framework-3-API): GNU LGPL 2.1. Only its header is
+  used (include/SKSEMenuFramework.h, unchanged; license in include/SKSEMenuFramework-LICENSE.txt). SKSE Menu Framework
+  itself is optional and not included.
 
 The MIT License terms that apply to CommonLibSSE and spdlog, with each copyright notice above:
 

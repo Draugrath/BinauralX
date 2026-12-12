@@ -20,4 +20,6 @@ namespace Binaural
 		double        effectMs;
 	};
 	Counters TakeCounters();
+
+	void RebuildHrtfs();
 }

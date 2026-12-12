@@ -2,6 +2,7 @@
 #include "Version.h"
 #include "Settings.h"
 #include "Hrtf.h"
+#include "Menu.h"
 
 #include <spdlog/sinks/basic_file_sink.h>
 
@@ -38,5 +39,10 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	if (Settings::GetSingleton().enabled) {
 		Hrtf::Install();
 	}
+	SKSE::GetMessagingInterface()->RegisterListener([](SKSE::MessagingInterface::Message* a_message) {
+		if (a_message->type == SKSE::MessagingInterface::kPostLoad && Menu::Register() && !Settings::GetSingleton().enabled) {
+			Hrtf::Install();
+		}
+	});
 	return true;
 }

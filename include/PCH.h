@@ -17,6 +17,9 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <mutex>
+#include <condition_variable>
+#include <optional>
+#include <thread>
 
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>

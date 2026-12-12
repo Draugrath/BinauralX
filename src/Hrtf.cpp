@@ -70,6 +70,9 @@ namespace Hrtf
 		void*                  g_master{ nullptr };
 		std::atomic<bool>      g_active{ false };
 
+		std::atomic<State>         g_state{ State::kNotInstalled };
+		std::atomic<std::uint32_t> g_gameChannels{ 0 }, g_deviceChannels{ 0 }, g_deviceRate{ 0 };
+
 		struct VoiceClass
 		{
 			void**            vtable;
@@ -127,7 +130,7 @@ namespace Hrtf
 		{
 			g_next(a_instance, a_listener, a_emitter, a_flags, a_dsp);
 			t_pending.valid = false;
-			if (!g_active.load(std::memory_order_relaxed) || !(a_flags & kCalculateMatrix) || !a_dsp || !a_listener || !a_emitter || a_dsp->src != 1 || a_dsp->dst != kGameChannels) {
+			if (!g_active.load(std::memory_order_relaxed) || !Settings::GetSingleton().enabled.load(std::memory_order_relaxed) || !(a_flags & kCalculateMatrix) || !a_dsp || !a_listener || !a_emitter || a_dsp->src != 1 || a_dsp->dst != kGameChannels) {
 				return;
 			}
 			const auto& f = a_listener->OrientFront;
@@ -291,6 +294,10 @@ namespace Hrtf
 			g_master = *a_voice;
 			const bool on = SUCCEEDED(hr) && channels == 2 && a_channels == kGameChannels;
 			g_active.store(on);
+			g_gameChannels.store(a_channels);
+			g_deviceChannels.store(channels);
+			g_deviceRate.store(rate);
+			g_state.store(on ? State::kReady : State::kWrongDevice);
 			logger::info("Game mix {} channels, device {} channels {} Hz: {}", a_channels, channels, rate, on ? "binaural on for mono 3D sounds" : "nothing changed (not a stereo device)");
 			return result;
 		}
@@ -321,6 +328,7 @@ namespace Hrtf
 
 	void Install()
 	{
+		g_state.store(State::kFailed);
 		if (!Binaural::Initialize(PhononPath())) {
 			logger::error("Nothing installed");
 			return;
@@ -338,6 +346,16 @@ namespace Hrtf
 			return;
 		}
 		g_next = reinterpret_cast<Calculate_t>(calculate);
+		g_state.store(State::kWaiting);
 		logger::info("Installed: X3DAudioCalculate and CoCreateInstance imports");
+	}
+
+	Status GetStatus() { return { g_state.load(), g_gameChannels.load(), g_deviceChannels.load(), g_deviceRate.load() }; }
+
+	Output GetOutput() { return { g_engine, g_master, g_gameChannels.load() }; }
+
+	void Calculate(const void* a_instance, const void* a_listener, const void* a_emitter, std::uint32_t a_flags, void* a_dsp)
+	{
+		CalculateThunk(a_instance, static_cast<const X3DAUDIO_LISTENER*>(a_listener), static_cast<const X3DAUDIO_EMITTER*>(a_emitter), a_flags, static_cast<DSPSettings*>(a_dsp));
 	}
 }

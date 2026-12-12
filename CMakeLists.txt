@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(BinauralX VERSION 1.0.3 LANGUAGES CXX)
+project(BinauralX VERSION 1.0.4 LANGUAGES CXX)
 
 set(PLUGIN_VERSION_PATCH "${PROJECT_VERSION_PATCH}")
 if(PLUGIN_VERSION_PATCH STREQUAL "")
@@ -106,6 +106,11 @@ set(SOURCES
     "${CMAKE_SOURCE_DIR}/src/Hrtf.h"
     "${CMAKE_SOURCE_DIR}/src/Binaural.cpp"
     "${CMAKE_SOURCE_DIR}/src/Binaural.h"
+    "${CMAKE_SOURCE_DIR}/src/SoundTest.cpp"
+    "${CMAKE_SOURCE_DIR}/src/SoundTest.h"
+    "${CMAKE_SOURCE_DIR}/src/Menu.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Menu.h"
+    "${CMAKE_SOURCE_DIR}/include/SKSEMenuFramework.h"
     "${CMAKE_SOURCE_DIR}/include/PCH.h")
 
 add_commonlibsse_plugin(${PROJECT_NAME}

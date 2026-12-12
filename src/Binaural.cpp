@@ -34,8 +34,22 @@ namespace Binaural
 		constexpr GUID          kClsid{ 0x3f8c2d61, 0x4b7a, 0x4e19, { 0x8d, 0x52, 0x71, 0xa9, 0x0e, 0x3b, 0xc4, 0x27 } };
 
 		IPLContext g_context{ nullptr };
-		std::mutex g_hrtfLock;
-		std::unordered_map<std::uint64_t, IPLHRTF> g_hrtfs;
+
+		struct Hrtf
+		{
+			std::uint32_t              rate, frames;
+			std::atomic<IPLHRTF>       handle;
+			std::atomic<std::uint32_t> users{ 0 };
+		};
+
+		struct Library
+		{
+			std::mutex                               lock;
+			std::condition_variable                  wake;
+			std::unordered_map<std::uint64_t, Hrtf*> hrtfs;
+			bool                                     rebuild{ false };
+		};
+		Library& g_library = *new Library();
 
 		std::atomic<std::uint64_t> g_binauralFrames{ 0 }, g_passFrames{ 0 }, g_locks{ 0 }, g_badLocks{ 0 }, g_ticks{ 0 };
 
@@ -54,13 +68,8 @@ namespace Binaural
 			}
 		};
 
-		IPLHRTF HrtfFor(std::uint32_t a_rate, std::uint32_t a_frames)
+		IPLHRTF BuildHrtf(std::uint32_t a_rate, std::uint32_t a_frames)
 		{
-			const std::uint64_t key = (std::uint64_t(a_rate) << 32) | a_frames;
-			std::scoped_lock    guard(g_hrtfLock);
-			if (const auto it = g_hrtfs.find(key); it != g_hrtfs.end()) {
-				return it->second;
-			}
 			IPLAudioSettings audio{ static_cast<IPLint32>(a_rate), static_cast<IPLint32>(a_frames) };
 			IPLHRTFSettings  settings{};
 			settings.type = IPL_HRTFTYPE_DEFAULT;
@@ -70,12 +79,54 @@ namespace Binaural
 			const auto err = iplHRTFCreate(g_context, &audio, &settings, &hrtf);
 			if (err != IPL_STATUS_SUCCESS) {
 				logger::error("HRTF for {} Hz, {} frames: iplHRTFCreate failed ({})", a_rate, a_frames, static_cast<int>(err));
-				hrtf = nullptr;
-			} else {
+				return nullptr;
+			}
+			return hrtf;
+		}
+
+		Hrtf* HrtfFor(std::uint32_t a_rate, std::uint32_t a_frames)
+		{
+			const std::uint64_t key = (std::uint64_t(a_rate) << 32) | a_frames;
+			std::scoped_lock    guard(g_library.lock);
+			if (const auto it = g_library.hrtfs.find(key); it != g_library.hrtfs.end()) {
+				return it->second;
+			}
+			const auto handle = BuildHrtf(a_rate, a_frames);
+			auto*      hrtf = handle ? new Hrtf{ a_rate, a_frames, handle } : nullptr;
+			if (hrtf) {
 				logger::info("HRTF ready for {} Hz, {} frames", a_rate, a_frames);
 			}
-			g_hrtfs.emplace(key, hrtf);
+			g_library.hrtfs.emplace(key, hrtf);
 			return hrtf;
+		}
+
+		void RebuildLoop()
+		{
+			for (;;) {
+				std::vector<Hrtf*> hrtfs;
+				{
+					std::unique_lock guard(g_library.lock);
+					g_library.wake.wait(guard, [] { return g_library.rebuild; });
+					g_library.rebuild = false;
+					for (const auto& [key, hrtf] : g_library.hrtfs) {
+						if (hrtf) {
+							hrtfs.push_back(hrtf);
+						}
+					}
+				}
+				for (auto* const hrtf : hrtfs) {
+					const auto next = BuildHrtf(hrtf->rate, hrtf->frames);
+					if (!next) {
+						continue;
+					}
+					auto previous = hrtf->handle.exchange(next);
+					while (hrtf->users.load() != 0) {
+						std::this_thread::sleep_for(1ms);
+					}
+					iplHRTFRelease(&previous);
+				}
+				std::this_thread::sleep_for(30ms);
+			}
 		}
 
 		struct Direction
@@ -161,16 +212,18 @@ namespace Binaural
 				in->nSamplesPerSec == out->nSamplesPerSec && a_in->maxFrames > 0) {
 				const auto rate = in->nSamplesPerSec;
 				frames = a_in->maxFrames;
-				if (const auto hrtf = HrtfFor(rate, frames)) {
+				if (auto* const hrtf = HrtfFor(rate, frames)) {
 					if (effect && (rate != effectRate || frames != effectFrames)) {
 						iplBinauralEffectRelease(&effect);
 					}
 					if (!effect) {
 						IPLAudioSettings          audio{ static_cast<IPLint32>(rate), static_cast<IPLint32>(frames) };
-						IPLBinauralEffectSettings settings{ hrtf };
+						hrtf->users.fetch_add(1);
+						IPLBinauralEffectSettings settings{ hrtf->handle.load() };
 						if (iplBinauralEffectCreate(g_context, &audio, &settings, &effect) != IPL_STATUS_SUCCESS) {
 							effect = nullptr;
 						}
+						hrtf->users.fetch_sub(1);
 						effectRate = rate;
 						effectFrames = frames;
 					}
@@ -245,9 +298,11 @@ namespace Binaural
 			params.direction = { d.x, d.y, d.z };
 			params.interpolation = IPL_HRTFINTERPOLATION_BILINEAR;
 			params.spatialBlend = 1.0f;
-			params.hrtf = current;
 			params.peakDelays = nullptr;
+			current->users.fetch_add(1);
+			params.hrtf = current->handle.load();
 			tail = iplBinauralEffectApply(effect, &params, &inBuf, &outBuf) == IPL_AUDIOEFFECTSTATE_TAILREMAINING;
+			current->users.fetch_sub(1);
 			for (std::uint32_t i = 0; i < n; ++i) {
 				dst[i * kOut + 0] = left[i];
 				dst[i * kOut + 1] = right[i];
@@ -282,7 +337,7 @@ namespace Binaural
 		std::uint32_t      frames{ 0 };
 		std::uint32_t      effectRate{ 0 }, effectFrames{ 0 };
 		IPLBinauralEffect  effect{ nullptr };
-		IPLHRTF            current{ nullptr };
+		Hrtf*              current{ nullptr };
 		std::vector<float> left, right, zero;
 		Direction          slots[2]{ { 0.0f, 0.0f, -1.0f, false }, { 0.0f, 0.0f, -1.0f, false } };
 		std::atomic<int>   slot{ 0 };
@@ -344,5 +399,16 @@ namespace Binaural
 		LARGE_INTEGER freq;
 		::QueryPerformanceFrequency(&freq);
 		return { g_binauralFrames.exchange(0), g_passFrames.exchange(0), g_locks.load(), g_badLocks.load(), static_cast<double>(g_ticks.exchange(0)) * 1000.0 / static_cast<double>(freq.QuadPart) };
+	}
+
+	void RebuildHrtfs()
+	{
+		static std::once_flag once;
+		std::call_once(once, [] { std::thread(RebuildLoop).detach(); });
+		{
+			std::scoped_lock guard(g_library.lock);
+			g_library.rebuild = true;
+		}
+		g_library.wake.notify_one();
 	}
 }

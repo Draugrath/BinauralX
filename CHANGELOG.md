@@ -3,6 +3,21 @@
 All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.4] - 2026-12-12
+
+### Added
+- Optional in-game menu, using SKSE Menu Framework. Without the framework, BinauralX works from the INI as before.
+  - Settings: `bEnabled`, `bRMSNormalization`, `fHRTFVolume` and `bLog` can be changed while playing, without a restart.
+    Changes are saved to `BinauralX.ini`, and its comments are kept. Each option has a tooltip with the INI's description.
+  - Status: whether HRTF is on, why not if it is off, and the audio device.
+  - Sound test: plays a test sound from the left, right, front, behind or in a circle.
+
+### Changed
+- `bRMSNormalization` is now `true` by default, which makes binaural sounds slightly quieter: about 2 dB to the side and
+  1 dB behind. An INI from an earlier version keeps its own value.
+- `bLog` is now `false` by default. The log still lists the version, settings, audio device and errors.
+- INI: `fHRTFVolume` has a clearer description.
+
 ## [1.0.3] - 2026-12-11
 
 ### Added
@@ -51,7 +66,8 @@ First public release.
 - INI settings `bEnabled` and `bLog` (a summary every 10 seconds: binaural audio time, sounds processed, CPU use).
 - Skyrim SE and AE (up to 1.7.104) and Skyrim VR builds.
 
-[1.0.3]: https://github.com/Draugrath/BinauralX/compare/42dc8be...main
+[1.0.4]: https://github.com/Draugrath/BinauralX/compare/1149454...main
+[1.0.3]: https://github.com/Draugrath/BinauralX/compare/42dc8be...1149454
 [1.0.2]: https://github.com/Draugrath/BinauralX/compare/057f761...42dc8be
 [1.0.1]: https://github.com/Draugrath/BinauralX/compare/bb3561a...057f761
 [1.0.0]: https://github.com/Draugrath/BinauralX/commit/bb3561a
