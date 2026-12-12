@@ -57,6 +57,8 @@ namespace Hrtf
 		constexpr double        kFront = 81.0 / 275.0, kCentre = 229.0 / 1100.0, kRearSame = 277.0 / 1100.0, kRearOther = 17.0 / 110.0;
 		constexpr double        kBinauralLevel = 0.70710678118654752;
 		constexpr float         kDistanceStrength = 2.0f;
+		constexpr std::size_t   kGameSoundDsp = 0x130;
+		constexpr std::uint32_t kVoiceCategory = 0x000876BB, kVoiceGeneralCategory = 0x000876BD;
 
 		constexpr GUID kXAudio2{ 0x5a508685, 0xa254, 0x4fba, { 0x9b, 0x82, 0x9a, 0x24, 0xb0, 0x03, 0x06, 0xaf } };
 		constexpr GUID kXAudio2Debug{ 0xdb05ea35, 0x0329, 0x4d4b, { 0xa5, 0x3a, 0x6d, 0xea, 0xd0, 0x3d, 0x38, 0x52 } };
@@ -151,10 +153,52 @@ namespace Hrtf
 			return points[curve->PointCount - 1].DSPSetting;
 		}
 
-		Binaural::Distance DistanceFor(float a_units, const X3DAUDIO_EMITTER& a_emitter)
+		std::string_view ClassName(const void* a_object)
+		{
+			static const auto base = reinterpret_cast<std::uintptr_t>(::GetModuleHandleW(nullptr));
+			static const auto size = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew)->OptionalHeader.SizeOfImage;
+			const auto inGame = [](std::uintptr_t a_address) { return a_address >= base && a_address < base + size - 64; };
+			const auto vtable = *static_cast<const std::uintptr_t*>(a_object);
+			if (!inGame(vtable) || vtable % sizeof(void*) != 0) {
+				return {};
+			}
+			const auto locator = reinterpret_cast<const std::uintptr_t*>(vtable)[-1];
+			if (!inGame(locator)) {
+				return {};
+			}
+			const auto type = base + reinterpret_cast<const std::uint32_t*>(locator)[3];
+			return inGame(type) ? std::string_view(reinterpret_cast<const char*>(type + 16)) : std::string_view{};
+		}
+
+		bool IsVoiceLine(const DSPSettings* a_dsp)
+		{
+			const auto* const sound = reinterpret_cast<const std::byte*>(a_dsp) - kGameSoundDsp;
+			if (ClassName(sound) != ".?AVBSXAudio2GameSound@@") {
+				return false;
+			}
+			const auto* const category = reinterpret_cast<const RE::BSGameSound*>(sound)->category;
+			if (!category) {
+				return false;
+			}
+			const auto name = ClassName(category);
+			if (name.starts_with(".?AUNonDialogSubCategory@")) {
+				return true;
+			}
+			if (name != ".?AVBGSSoundCategory@@") {
+				return false;
+			}
+			for (const auto* form = static_cast<const RE::BGSSoundCategory*>(category); form; form = form->parentCategory) {
+				if (form->GetFormID() == kVoiceCategory || form->GetFormID() == kVoiceGeneralCategory) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		Binaural::Distance DistanceFor(float a_units, const X3DAUDIO_EMITTER& a_emitter, const DSPSettings* a_dsp)
 		{
 			const float strength = kDistanceStrength * Settings::GetSingleton().distanceEffect.load(std::memory_order_relaxed);
-			if (strength <= 0.0f) {
+			if (strength <= 0.0f || !IsVoiceLine(a_dsp)) {
 				return {};
 			}
 			return { std::pow(std::clamp(GameFade(a_units, a_emitter), 0.0f, 1.0f), strength), true };
@@ -175,7 +219,7 @@ namespace Hrtf
 			float y = d.x * t.x + d.y * t.y + d.z * t.z;
 			float z = -(d.x * f.x + d.y * f.y + d.z * f.z);
 			Normalize(x, y, z);
-			t_pending = { true, x, y, z, DistanceFor(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), *a_emitter) };
+			t_pending = { true, x, y, z, DistanceFor(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), *a_emitter, a_dsp) };
 			g_calcs.fetch_add(1, std::memory_order_relaxed);
 		}
 

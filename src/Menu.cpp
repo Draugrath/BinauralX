@@ -82,13 +82,13 @@ namespace Menu
 			}
 			Tooltip("Steam Audio's volume correction factor for the HRTF data. 1.0 (default) uses the HRTF data without any change; 0.5 makes binaural sounds about 6 dB quieter and 2.0 about 6 dB louder. 0.0 is silent.");
 			float distance = settings.distanceEffect;
-			if (ui::SliderFloat("Distance effect", &distance, 0.0f, 1.0f, "%.2f")) {
+			if (ui::SliderFloat("Voice distance fade", &distance, 0.0f, 1.0f, "%.2f")) {
 				settings.distanceEffect = std::clamp(std::round(distance * 100.0f) / 100.0f, 0.0f, 1.0f);
 			}
 			if (ui::IsItemDeactivatedAfterEdit()) {
 				settings.Save();
 			}
-			Tooltip("Makes distant 3D sounds quieter. This is an extra fade on top of the game's own distance fade. It does not replace it, so each sound keeps the fade and range the game gave it. Sounds the game does not fade do not change. 0.0 (default) is off: only the game's own fade. 0.5 makes the game's fade twice as strong, 1.0 three times as strong.");
+			Tooltip("Makes distant voices quieter: NPCs talking, shouting and fighting, and creatures that have voice lines. Other sounds do not change. This is an extra fade on top of the game's own distance fade. It does not replace it, so each voice keeps the fade and range the game gave it. 0.0 (default) is off: only the game's own fade. 0.5 makes the game's fade twice as strong, 1.0 three times as strong.");
 		}
 
 		void RenderSoundTest()
