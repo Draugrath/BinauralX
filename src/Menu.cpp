@@ -103,7 +103,7 @@ namespace Menu
 				if (ui::Button(label)) {
 					SoundTest::Play(position);
 				}
-				Tooltip("Enabled on: you hear the HRTF. Enabled off: you hear the original game sound. Switch it while a sound plays to compare.");
+				Tooltip("Enabled on: you hear the HRTF. Enabled off: you hear the original game sound. Switch it for comparison.");
 				ui::SameLine();
 			}
 			if (ui::Button("Stop")) {
