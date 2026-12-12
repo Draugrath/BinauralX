@@ -93,6 +93,7 @@ namespace Menu
 
 		void RenderSoundTest()
 		{
+			Line("Enabled on: you hear the HRTF. Enabled off: you hear the original game sound. Switch it while a sound plays to compare.");
 			const bool available = SoundTest::Available();
 			if (!available) {
 				ui::BeginDisabled();
@@ -111,7 +112,6 @@ namespace Menu
 			if (!available) {
 				ui::EndDisabled();
 			}
-			Line("Turn Enabled on and off while a sound plays to compare with the original game.");
 		}
 
 		void RenderLog()
@@ -130,7 +130,7 @@ namespace Menu
 			RenderStatus(Hrtf::GetStatus());
 			ui::SeparatorText("Settings");
 			RenderSettings();
-			ui::SeparatorText("HRTF sound test (vanilla when off)");
+			ui::SeparatorText("HRTF sound test");
 			RenderSoundTest();
 			ui::SeparatorText("Log");
 			RenderLog();
