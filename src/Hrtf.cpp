@@ -57,6 +57,8 @@ namespace Hrtf
 		constexpr double        kFront = 81.0 / 275.0, kCentre = 229.0 / 1100.0, kRearSame = 277.0 / 1100.0, kRearOther = 17.0 / 110.0;
 		constexpr double        kBinauralLevel = 0.70710678118654752;
 		constexpr float         kDistanceStrength = 2.0f;
+		constexpr float         kFadeStart = 210.0f, kFadeFull = 560.0f;
+		constexpr std::uint32_t kFadeSteps = 10;
 		constexpr std::size_t   kGameSoundDsp = 0x130;
 		constexpr std::uint32_t kVoiceCategory = 0x000876BB, kVoiceGeneralCategory = 0x000876BD;
 
@@ -195,13 +197,40 @@ namespace Hrtf
 			return false;
 		}
 
+		float SoftFade(float a_units, const X3DAUDIO_EMITTER& a_emitter, float a_strength)
+		{
+			if (a_units <= kFadeStart) {
+				return 1.0f;
+			}
+			const auto fade = [&](float a_at) { return std::clamp(GameFade(a_at, a_emitter), 0.0f, 1.0f); };
+			const float soft = a_units < kFadeFull ? a_units : kFadeFull;
+			const float step = (soft - kFadeStart) / kFadeSteps;
+			float       gain = 1.0f;
+			float       from = fade(kFadeStart);
+			const auto  add = [&](float a_at, float a_share) {
+				const float to = fade(a_at);
+				if (from > 0.0f) {
+					gain *= std::pow(to / from, a_strength * a_share);
+				}
+				from = to;
+			};
+			for (std::uint32_t i = 0; i < kFadeSteps; ++i) {
+				const float t = (step * (static_cast<float>(i) + 0.5f)) / (kFadeFull - kFadeStart);
+				add(kFadeStart + step * static_cast<float>(i + 1), t * t * (3.0f - 2.0f * t));
+			}
+			if (a_units > kFadeFull) {
+				add(a_units, 1.0f);
+			}
+			return std::clamp(gain, 0.0f, 1.0f);
+		}
+
 		Binaural::Distance DistanceFor(float a_units, const X3DAUDIO_EMITTER& a_emitter, const DSPSettings* a_dsp)
 		{
 			const float strength = kDistanceStrength * Settings::GetSingleton().distanceEffect.load(std::memory_order_relaxed);
 			if (strength <= 0.0f || !IsVoiceLine(a_dsp)) {
 				return {};
 			}
-			return { std::pow(std::clamp(GameFade(a_units, a_emitter), 0.0f, 1.0f), strength), true };
+			return { SoftFade(a_units, a_emitter, strength), true };
 		}
 
 		void CalculateThunk(const void* a_instance, const X3DAUDIO_LISTENER* a_listener, const X3DAUDIO_EMITTER* a_emitter, std::uint32_t a_flags, DSPSettings* a_dsp)

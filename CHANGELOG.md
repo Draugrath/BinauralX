@@ -8,8 +8,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Added
 - `fDistanceEffect` INI setting and "Voice distance fade" menu slider: makes distant voices quieter (NPCs talking,
   shouting and fighting, and creatures that have voice lines). Other sounds do not change. It is an extra fade on top of
-  the game's own distance fade and does not replace it. `0.0` (default) is off; `0.5` makes the game's fade twice as
-  strong, `1.0` three times as strong.
+  the game's own distance fade and does not replace it. Voices closer than 3 m do not change; the extra fade comes in
+  slowly from 3 m and is at full strength from 8 m. `0.0` (default) is off; at full strength, `0.5` makes the game's
+  fade twice as strong, `1.0` three times as strong.
 - Optional in-game menu, using SKSE Menu Framework. Without the framework, BinauralX works from the INI as before.
   - Settings: `bEnabled`, `bRMSNormalization`, `fHRTFVolume`, `fDistanceEffect` and `bLog` can be changed while playing,
     without a restart. Changes are saved to `BinauralX.ini`, and its comments are kept. Each option has a tooltip with the INI's description.
