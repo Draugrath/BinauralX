@@ -88,7 +88,7 @@ namespace Menu
 			if (ui::IsItemDeactivatedAfterEdit()) {
 				settings.Save();
 			}
-			Tooltip("Makes distant 3D sounds quieter. This is an extra fade on top of the game's own distance fade. It does not replace it, so each sound keeps the fade and range the game gave it. Sounds closer than about 3 m do not change. 0.0 (default) is off: only the game's own fade. At 0.5 a voice 10 m away is about 5 dB quieter, at 1.0 about 10 dB quieter.");
+			Tooltip("Makes distant 3D sounds quieter. This is an extra fade on top of the game's own distance fade. It does not replace it, so each sound keeps the fade and range the game gave it. Sounds the game does not fade do not change. 0.0 (default) is off: only the game's own fade. 0.5 makes the game's fade 1.5 times as strong, 1.0 twice as strong.");
 		}
 
 		void RenderSoundTest()

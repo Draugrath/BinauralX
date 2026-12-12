@@ -56,8 +56,6 @@ namespace Hrtf
 		constexpr std::size_t   kDestroyVoice = 18;
 		constexpr double        kFront = 81.0 / 275.0, kCentre = 229.0 / 1100.0, kRearSame = 277.0 / 1100.0, kRearOther = 17.0 / 110.0;
 		constexpr double        kBinauralLevel = 0.70710678118654752;
-		constexpr float         kUnitsPerMetre = 70.0f;
-		constexpr float         kDistanceStart = 3.0f, kDistanceStartOfRange = 0.07f;
 
 		constexpr GUID kXAudio2{ 0x5a508685, 0xa254, 0x4fba, { 0x9b, 0x82, 0x9a, 0x24, 0xb0, 0x03, 0x06, 0xaf } };
 		constexpr GUID kXAudio2Debug{ 0xdb05ea35, 0x0329, 0x4d4b, { 0xa5, 0x3a, 0x6d, 0xea, 0xd0, 0x3d, 0x38, 0x52 } };
@@ -129,25 +127,27 @@ namespace Hrtf
 			x /= len, y /= len, z /= len;
 		}
 
-		std::optional<float> FadeStart(const X3DAUDIO_EMITTER& a_emitter)
+		float GameFade(float a_units, const X3DAUDIO_EMITTER& a_emitter)
 		{
+			const float at = a_emitter.CurveDistanceScaler > 0.0f ? a_units / a_emitter.CurveDistanceScaler : 1.0f;
 			const auto* const curve = a_emitter.pVolumeCurve;
 			if (!curve) {
-				return a_emitter.CurveDistanceScaler;
+				return at > 1.0f ? 1.0f / at : 1.0f;
 			}
 			if (!curve->pPoints || curve->PointCount == 0) {
-				return std::nullopt;
+				return 1.0f;
 			}
-			std::uint32_t peak = 0;
+			const auto* const points = curve->pPoints;
+			if (at <= points[0].Distance) {
+				return points[0].DSPSetting;
+			}
 			for (std::uint32_t i = 1; i < curve->PointCount; ++i) {
-				if (curve->pPoints[i].DSPSetting >= curve->pPoints[peak].DSPSetting) {
-					peak = i;
+				if (at <= points[i].Distance) {
+					const float span = points[i].Distance - points[i - 1].Distance;
+					return span > 0.0f ? std::lerp(points[i - 1].DSPSetting, points[i].DSPSetting, (at - points[i - 1].Distance) / span) : points[i].DSPSetting;
 				}
 			}
-			if (peak + 1 == curve->PointCount) {
-				return std::nullopt;
-			}
-			return curve->pPoints[peak].Distance * a_emitter.CurveDistanceScaler;
+			return points[curve->PointCount - 1].DSPSetting;
 		}
 
 		Binaural::Distance DistanceFor(float a_units, const X3DAUDIO_EMITTER& a_emitter)
@@ -156,13 +156,7 @@ namespace Hrtf
 			if (strength <= 0.0f) {
 				return {};
 			}
-			const auto fade = FadeStart(a_emitter);
-			if (!fade) {
-				return {};
-			}
-			const float metres = a_units / kUnitsPerMetre;
-			const float start = (std::max)({ kDistanceStart, a_emitter.CurveDistanceScaler / kUnitsPerMetre * kDistanceStartOfRange, *fade / kUnitsPerMetre });
-			return { metres > start ? std::pow(start / metres, strength) : 1.0f, true };
+			return { std::pow(std::clamp(GameFade(a_units, a_emitter), 0.0f, 1.0f), strength), true };
 		}
 
 		void CalculateThunk(const void* a_instance, const X3DAUDIO_LISTENER* a_listener, const X3DAUDIO_EMITTER* a_emitter, std::uint32_t a_flags, DSPSettings* a_dsp)
