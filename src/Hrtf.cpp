@@ -56,6 +56,7 @@ namespace Hrtf
 		constexpr std::size_t   kDestroyVoice = 18;
 		constexpr double        kFront = 81.0 / 275.0, kCentre = 229.0 / 1100.0, kRearSame = 277.0 / 1100.0, kRearOther = 17.0 / 110.0;
 		constexpr double        kBinauralLevel = 0.70710678118654752;
+		constexpr float         kDistanceStrength = 2.0f;
 
 		constexpr GUID kXAudio2{ 0x5a508685, 0xa254, 0x4fba, { 0x9b, 0x82, 0x9a, 0x24, 0xb0, 0x03, 0x06, 0xaf } };
 		constexpr GUID kXAudio2Debug{ 0xdb05ea35, 0x0329, 0x4d4b, { 0xa5, 0x3a, 0x6d, 0xea, 0xd0, 0x3d, 0x38, 0x52 } };
@@ -152,7 +153,7 @@ namespace Hrtf
 
 		Binaural::Distance DistanceFor(float a_units, const X3DAUDIO_EMITTER& a_emitter)
 		{
-			const float strength = Settings::GetSingleton().distanceEffect.load(std::memory_order_relaxed);
+			const float strength = kDistanceStrength * Settings::GetSingleton().distanceEffect.load(std::memory_order_relaxed);
 			if (strength <= 0.0f) {
 				return {};
 			}
