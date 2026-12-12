@@ -130,7 +130,7 @@ namespace Menu
 			RenderStatus(Hrtf::GetStatus());
 			ui::SeparatorText("Settings");
 			RenderSettings();
-			ui::SeparatorText("Sound test");
+			ui::SeparatorText("HRTF sound test (vanilla when off)");
 			RenderSoundTest();
 			ui::SeparatorText("Log");
 			RenderLog();
