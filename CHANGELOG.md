@@ -6,9 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [1.0.4] - 2026-12-12
 
 ### Added
+- `fDistanceEffect` INI setting and menu slider: makes distant 3D sounds quieter. It is an extra fade on top of the
+  game's own distance fade and does not replace it. Sounds closer than about 3 m do not change. `0.0` (default) is off;
+  at `0.5` a voice 10 m away is about 5 dB quieter, at `1.0` about 10 dB quieter.
 - Optional in-game menu, using SKSE Menu Framework. Without the framework, BinauralX works from the INI as before.
-  - Settings: `bEnabled`, `bRMSNormalization`, `fHRTFVolume` and `bLog` can be changed while playing, without a restart.
-    Changes are saved to `BinauralX.ini`, and its comments are kept. Each option has a tooltip with the INI's description.
+  - Settings: `bEnabled`, `bRMSNormalization`, `fHRTFVolume`, `fDistanceEffect` and `bLog` can be changed while playing,
+    without a restart. Changes are saved to `BinauralX.ini`, and its comments are kept. Each option has a tooltip with the INI's description.
   - Status: whether HRTF is on, why not if it is off, and the audio device.
   - Sound test: plays a test sound from the left, right, front, behind or in a circle.
 

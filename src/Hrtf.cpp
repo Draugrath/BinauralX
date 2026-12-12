@@ -56,6 +56,8 @@ namespace Hrtf
 		constexpr std::size_t   kDestroyVoice = 18;
 		constexpr double        kFront = 81.0 / 275.0, kCentre = 229.0 / 1100.0, kRearSame = 277.0 / 1100.0, kRearOther = 17.0 / 110.0;
 		constexpr double        kBinauralLevel = 0.70710678118654752;
+		constexpr float         kUnitsPerMetre = 70.0f;
+		constexpr float         kDistanceStart = 3.0f, kDistanceStartOfRange = 0.07f;
 
 		constexpr GUID kXAudio2{ 0x5a508685, 0xa254, 0x4fba, { 0x9b, 0x82, 0x9a, 0x24, 0xb0, 0x03, 0x06, 0xaf } };
 		constexpr GUID kXAudio2Debug{ 0xdb05ea35, 0x0329, 0x4d4b, { 0xa5, 0x3a, 0x6d, 0xea, 0xd0, 0x3d, 0x38, 0x52 } };
@@ -85,8 +87,9 @@ namespace Hrtf
 
 		struct Pending
 		{
-			bool  valid;
-			float x, y, z;
+			bool               valid;
+			float              x, y, z;
+			Binaural::Distance distance;
 		};
 		thread_local Pending t_pending{};
 
@@ -126,6 +129,17 @@ namespace Hrtf
 			x /= len, y /= len, z /= len;
 		}
 
+		Binaural::Distance DistanceFor(float a_units, float a_rangeUnits)
+		{
+			const float strength = Settings::GetSingleton().distanceEffect.load(std::memory_order_relaxed);
+			if (strength <= 0.0f) {
+				return {};
+			}
+			const float metres = a_units / kUnitsPerMetre;
+			const float start = (std::max)(kDistanceStart, a_rangeUnits / kUnitsPerMetre * kDistanceStartOfRange);
+			return { metres > start ? std::pow(start / metres, strength) : 1.0f, true };
+		}
+
 		void CalculateThunk(const void* a_instance, const X3DAUDIO_LISTENER* a_listener, const X3DAUDIO_EMITTER* a_emitter, std::uint32_t a_flags, DSPSettings* a_dsp)
 		{
 			g_next(a_instance, a_listener, a_emitter, a_flags, a_dsp);
@@ -141,7 +155,7 @@ namespace Hrtf
 			float y = d.x * t.x + d.y * t.y + d.z * t.z;
 			float z = -(d.x * f.x + d.y * f.y + d.z * f.z);
 			Normalize(x, y, z);
-			t_pending = { true, x, y, z };
+			t_pending = { true, x, y, z, DistanceFor(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), a_emitter->CurveDistanceScaler) };
 			g_calcs.fetch_add(1, std::memory_order_relaxed);
 		}
 
@@ -198,7 +212,7 @@ namespace Hrtf
 				m[0 * kOut + 0] = static_cast<float>(gain);
 				m[1 * kOut + 1] = static_cast<float>(gain);
 				m[3 * kOut + 2] = a_matrix[3 * a_srcCh];
-				Binaural::SetDirection(effect, true, t_pending.x, t_pending.y, t_pending.z);
+				Binaural::SetDirection(effect, true, t_pending.x, t_pending.y, t_pending.z, t_pending.distance);
 				t_pending.valid = false;
 				g_binauralSets.fetch_add(1, std::memory_order_relaxed);
 			} else {

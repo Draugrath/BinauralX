@@ -33,9 +33,11 @@ public:
 				rmsNormalization = on;
 			} else if (key == "fHRTFVolume") {
 				hrtfVolume = (std::max)(std::strtof(value.c_str(), nullptr), 0.0f);
+			} else if (key == "fDistanceEffect") {
+				distanceEffect = std::clamp(std::strtof(value.c_str(), nullptr), 0.0f, 1.0f);
 			}
 		}
-		logger::info("Settings: enabled {}, log {}, RMS normalization {}, HRTF volume {:.2f}", enabled.load(), log.load(), rmsNormalization.load(), hrtfVolume.load());
+		logger::info("Settings: enabled {}, log {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}", enabled.load(), log.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load());
 	}
 
 	void Save() const
@@ -50,13 +52,16 @@ public:
 		if (const auto old = Find(text, "fHRTFVolume"); !old || std::strtof(old->value.c_str(), nullptr) != hrtfVolume) {
 			Set(text, "fHRTFVolume", std::format("{:.2f}", hrtfVolume.load()));
 		}
+		if (const auto old = Find(text, "fDistanceEffect"); !old || std::strtof(old->value.c_str(), nullptr) != distanceEffect) {
+			Set(text, "fDistanceEffect", std::format("{:.2f}", distanceEffect.load()));
+		}
 		SetBool(text, "bLog", log);
 
 		std::ofstream file(kPath, std::ios::binary | std::ios::trunc);
 		file.write(text.data(), static_cast<std::streamsize>(text.size()));
 		file.close();
 		if (file) {
-			logger::info("Settings saved: enabled {}, log {}, RMS normalization {}, HRTF volume {:.2f}", enabled.load(), log.load(), rmsNormalization.load(), hrtfVolume.load());
+			logger::info("Settings saved: enabled {}, log {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}", enabled.load(), log.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load());
 		} else {
 			logger::error("Settings not saved: {} could not be written", kPath);
 		}
@@ -66,6 +71,7 @@ public:
 	std::atomic<bool>  log{ false };
 	std::atomic<bool>  rmsNormalization{ true };
 	std::atomic<float> hrtfVolume{ 1.0f };
+	std::atomic<float> distanceEffect{ 0.0f };
 
 private:
 	struct Entry

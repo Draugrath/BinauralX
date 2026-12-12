@@ -81,12 +81,14 @@ namespace Menu
 				settings.Save();
 			}
 			Tooltip("Steam Audio's volume correction factor for the HRTF data. 1.0 (default) uses the HRTF data without any change; 0.5 makes binaural sounds about 6 dB quieter and 2.0 about 6 dB louder. 0.0 is silent.");
-			bool log = settings.log;
-			if (ui::Checkbox("Write a summary to the log every 10 seconds", &log)) {
-				settings.log = log;
+			float distance = settings.distanceEffect;
+			if (ui::SliderFloat("Distance effect", &distance, 0.0f, 1.0f, "%.2f")) {
+				settings.distanceEffect = std::clamp(std::round(distance * 100.0f) / 100.0f, 0.0f, 1.0f);
+			}
+			if (ui::IsItemDeactivatedAfterEdit()) {
 				settings.Save();
 			}
-			Tooltip("Writes a summary to the log every 10 seconds (binaural audio time, sounds processed and CPU use).");
+			Tooltip("Makes distant 3D sounds quieter. This is an extra fade on top of the game's own distance fade. It does not replace it, so each sound keeps the fade and range the game gave it. Sounds closer than about 3 m do not change. 0.0 (default) is off: only the game's own fade. At 0.5 a voice 10 m away is about 5 dB quieter, at 1.0 about 10 dB quieter.");
 		}
 
 		void RenderSoundTest()
@@ -112,6 +114,17 @@ namespace Menu
 			Line("Turn Enabled on and off while a sound plays to compare with the original game.");
 		}
 
+		void RenderLog()
+		{
+			auto& settings = Settings::GetSingleton();
+			bool log = settings.log;
+			if (ui::Checkbox("Write a summary to the log every 10 seconds", &log)) {
+				settings.log = log;
+				settings.Save();
+			}
+			Tooltip("Writes a summary to the log every 10 seconds (binaural audio time, sounds processed and CPU use).");
+		}
+
 		void __stdcall Render()
 		{
 			RenderStatus(Hrtf::GetStatus());
@@ -119,6 +132,8 @@ namespace Menu
 			RenderSettings();
 			ui::SeparatorText("Sound test");
 			RenderSoundTest();
+			ui::SeparatorText("Log");
+			RenderLog();
 		}
 	}
 

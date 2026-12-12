@@ -131,8 +131,9 @@ namespace Binaural
 
 		struct Direction
 		{
-			float x, y, z;
-			bool  on;
+			float    x, y, z;
+			bool     on;
+			Distance distance{};
 		};
 	}
 
@@ -202,6 +203,7 @@ namespace Binaural
 				iplBinauralEffectReset(effect);
 			}
 			wasOn = false;
+			distanceOn = false;
 		}
 		virtual HRESULT __stdcall LockForProcess(std::uint32_t a_inCount, const LockBuffer* a_in, std::uint32_t a_outCount, const LockBuffer* a_out)
 		{
@@ -215,6 +217,18 @@ namespace Binaural
 				if (auto* const hrtf = HrtfFor(rate, frames)) {
 					if (effect && (rate != effectRate || frames != effectFrames)) {
 						iplBinauralEffectRelease(&effect);
+					}
+					if (direct && (rate != directRate || frames != directFrames)) {
+						iplDirectEffectRelease(&direct);
+					}
+					if (!direct) {
+						IPLAudioSettings        audio{ static_cast<IPLint32>(rate), static_cast<IPLint32>(frames) };
+						IPLDirectEffectSettings settings{ 1 };
+						if (iplDirectEffectCreate(g_context, &audio, &settings, &direct) != IPL_STATUS_SUCCESS) {
+							direct = nullptr;
+						}
+						directRate = rate;
+						directFrames = frames;
 					}
 					if (!effect) {
 						IPLAudioSettings          audio{ static_cast<IPLint32>(rate), static_cast<IPLint32>(frames) };
@@ -230,6 +244,7 @@ namespace Binaural
 					current = hrtf;
 					left.assign(frames, 0.0f);
 					right.assign(frames, 0.0f);
+					distant.assign(frames, 0.0f);
 					working = effect != nullptr;
 				}
 			}
@@ -246,6 +261,7 @@ namespace Binaural
 					out ? out->nChannels : 0, a_inCount && a_in ? a_in->maxFrames : 0, working ? "binaural ready" : "passed through");
 			}
 			wasOn = false;
+			distanceOn = false;
 			return S_OK;
 		}
 		virtual void __stdcall UnlockForProcess() {}
@@ -268,6 +284,7 @@ namespace Binaural
 					iplBinauralEffectReset(effect);
 				}
 				wasOn = false;
+				distanceOn = false;
 				if (silentIn) {
 					a_out->flags = kSilent;
 					return;
@@ -294,6 +311,21 @@ namespace Binaural
 			float*         outData[2]{ left.data(), right.data() };
 			IPLAudioBuffer inBuf{ 1, static_cast<IPLint32>(n), inData };
 			IPLAudioBuffer outBuf{ 2, static_cast<IPLint32>(n), outData };
+			if (d.distance.on && direct) {
+				if (!distanceOn) {
+					iplDirectEffectReset(direct);
+				}
+				float*                distantData[1]{ distant.data() };
+				IPLAudioBuffer        distantBuf{ 1, static_cast<IPLint32>(n), distantData };
+				IPLDirectEffectParams distance{};
+				distance.flags = IPL_DIRECTEFFECTFLAGS_APPLYDISTANCEATTENUATION;
+				distance.distanceAttenuation = d.distance.gain;
+				iplDirectEffectApply(direct, &distance, &inBuf, &distantBuf);
+				inData[0] = distant.data();
+				distanceOn = true;
+			} else {
+				distanceOn = false;
+			}
 			IPLBinauralEffectParams params{};
 			params.direction = { d.x, d.y, d.z };
 			params.interpolation = IPL_HRTFINTERPOLATION_BILINEAR;
@@ -315,10 +347,10 @@ namespace Binaural
 		virtual std::uint32_t __stdcall CalcInputFrames(std::uint32_t a_frames) { return a_frames; }
 		virtual std::uint32_t __stdcall CalcOutputFrames(std::uint32_t a_frames) { return a_frames; }
 
-		void Set(bool a_on, float a_x, float a_y, float a_z)
+		void Set(bool a_on, float a_x, float a_y, float a_z, const Distance& a_distance)
 		{
 			const int next = 1 - slot.load(std::memory_order_relaxed);
-			slots[next] = { a_x, a_y, a_z, a_on };
+			slots[next] = { a_x, a_y, a_z, a_on, a_distance };
 			slot.store(next, std::memory_order_release);
 		}
 
@@ -327,6 +359,9 @@ namespace Binaural
 		{
 			if (effect) {
 				iplBinauralEffectRelease(&effect);
+			}
+			if (direct) {
+				iplDirectEffectRelease(&direct);
 			}
 		}
 
@@ -337,8 +372,11 @@ namespace Binaural
 		std::uint32_t      frames{ 0 };
 		std::uint32_t      effectRate{ 0 }, effectFrames{ 0 };
 		IPLBinauralEffect  effect{ nullptr };
+		bool               distanceOn{ false };
+		std::uint32_t      directRate{ 0 }, directFrames{ 0 };
+		IPLDirectEffect    direct{ nullptr };
 		Hrtf*              current{ nullptr };
-		std::vector<float> left, right, zero;
+		std::vector<float> left, right, zero, distant;
 		Direction          slots[2]{ { 0.0f, 0.0f, -1.0f, false }, { 0.0f, 0.0f, -1.0f, false } };
 		std::atomic<int>   slot{ 0 };
 	};
@@ -381,10 +419,10 @@ namespace Binaural
 	}
 
 	::IUnknown* AsUnknown(Effect* a_effect) { return reinterpret_cast<::IUnknown*>(a_effect); }
-	void        SetDirection(Effect* a_effect, bool a_on, float a_x, float a_y, float a_z)
+	void        SetDirection(Effect* a_effect, bool a_on, float a_x, float a_y, float a_z, const Distance& a_distance)
 	{
 		if (a_effect) {
-			a_effect->Set(a_on, a_x, a_y, a_z);
+			a_effect->Set(a_on, a_x, a_y, a_z, a_distance);
 		}
 	}
 	void Release(Effect* a_effect)
