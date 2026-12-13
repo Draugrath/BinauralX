@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(BinauralX VERSION 1.0.4 LANGUAGES CXX)
+project(BinauralX VERSION 1.0.5 LANGUAGES CXX)
 
 set(PLUGIN_VERSION_PATCH "${PROJECT_VERSION_PATCH}")
 if(PLUGIN_VERSION_PATCH STREQUAL "")
@@ -139,6 +139,9 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/LICENSE" "${HR_DIST_PLUGIN_DIR}/BinauralX-LICENSE.txt"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${HR_DIST_PLUGIN_DIR}/BinauralX"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${STEAMAUDIO_DIR}/lib/windows-x64/phonon.dll" "${HR_DIST_PLUGIN_DIR}/BinauralX/phonon.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${STEAMAUDIO_DIR}/hrtf/sadie_d1.sofa" "${HR_DIST_PLUGIN_DIR}/BinauralX/sadie_d1.sofa"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${STEAMAUDIO_DIR}/hrtf/sadie_h12.sofa" "${HR_DIST_PLUGIN_DIR}/BinauralX/sadie_h12.sofa"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/packed/SKSE/Plugins/BinauralX/SADIE-II-LICENSE.txt" "${HR_DIST_PLUGIN_DIR}/BinauralX/SADIE-II-LICENSE.txt"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/packed/SKSE/Plugins/BinauralX/SteamAudio-LICENSE.txt" "${HR_DIST_PLUGIN_DIR}/BinauralX/SteamAudio-LICENSE.txt"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/packed/SKSE/Plugins/BinauralX/SteamAudio-THIRDPARTY.txt" "${HR_DIST_PLUGIN_DIR}/BinauralX/SteamAudio-THIRDPARTY.txt"
     VERBATIM)

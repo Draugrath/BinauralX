@@ -12,6 +12,7 @@ public:
 	}
 
 	static constexpr const char* kPath = "Data/SKSE/Plugins/BinauralX.ini";
+	static constexpr int         kHrtfCount = 3;
 
 	void Load()
 	{
@@ -31,13 +32,15 @@ public:
 				log = on;
 			} else if (key == "bRMSNormalization") {
 				rmsNormalization = on;
+			} else if (key == "iHRTF") {
+				hrtf = std::clamp(std::atoi(value.c_str()), 0, kHrtfCount - 1);
 			} else if (key == "fHRTFVolume") {
 				hrtfVolume = (std::max)(std::strtof(value.c_str(), nullptr), 0.0f);
 			} else if (key == "fDistanceEffect") {
 				distanceEffect = std::clamp(std::strtof(value.c_str(), nullptr), 0.0f, 1.0f);
 			}
 		}
-		logger::info("Settings: enabled {}, log {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}", enabled.load(), log.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load());
+		logger::info("Settings: enabled {}, log {}, HRTF {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load());
 	}
 
 	void Save() const
@@ -48,6 +51,9 @@ public:
 			text.assign(std::istreambuf_iterator<char>(file), {});
 		}
 		SetBool(text, "bEnabled", enabled);
+		if (const auto old = Find(text, "iHRTF"); !old || std::atoi(old->value.c_str()) != hrtf) {
+			Set(text, "iHRTF", std::format("{}", hrtf.load()));
+		}
 		SetBool(text, "bRMSNormalization", rmsNormalization);
 		if (const auto old = Find(text, "fHRTFVolume"); !old || std::strtof(old->value.c_str(), nullptr) != hrtfVolume) {
 			Set(text, "fHRTFVolume", std::format("{:.2f}", hrtfVolume.load()));
@@ -61,7 +67,7 @@ public:
 		file.write(text.data(), static_cast<std::streamsize>(text.size()));
 		file.close();
 		if (file) {
-			logger::info("Settings saved: enabled {}, log {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}", enabled.load(), log.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load());
+			logger::info("Settings saved: enabled {}, log {}, HRTF {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load());
 		} else {
 			logger::error("Settings not saved: {} could not be written", kPath);
 		}
@@ -69,6 +75,7 @@ public:
 
 	std::atomic<bool>  enabled{ true };
 	std::atomic<bool>  log{ false };
+	std::atomic<int>   hrtf{ 0 };
 	std::atomic<bool>  rmsNormalization{ true };
 	std::atomic<float> hrtfVolume{ 1.0f };
 	std::atomic<float> distanceEffect{ 0.0f };

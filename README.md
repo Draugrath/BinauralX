@@ -9,7 +9,8 @@ Supports Skyrim SE and AE up to 1.7.104, and Skyrim VR
 Run `BuildRelease.bat`. Besides CommonLibSSE-NG and spdlog (fetched by CMake), the build needs in `extern/` (next to
 this folder or one level up):
 
-- `steamaudio/`: Steam Audio SDK 4.8.1 (`include/` and `lib/windows-x64/`)
+- `steamaudio/`: Steam Audio SDK 4.8.1 (`include/` and `lib/windows-x64/`), plus `hrtf/sadie_d1.sofa` and
+  `hrtf/sadie_h12.sofa` from the Steam Audio repository (`core/data/hrtf/`)
 - `dxsdk-xaudio27/include/`: the XAudio2 2.7 headers from the DirectX SDK (June 2010)
 
 ## License

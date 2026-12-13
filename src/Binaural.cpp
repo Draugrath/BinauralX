@@ -33,13 +33,17 @@ namespace Binaural
 		constexpr GUID          kIXAPO{ 0xA90BC001, 0xE897, 0xE897, { 0x55, 0xE4, 0x9E, 0x47, 0x00, 0x00, 0x00, 0x00 } };
 		constexpr GUID          kClsid{ 0x3f8c2d61, 0x4b7a, 0x4e19, { 0x8d, 0x52, 0x71, 0xa9, 0x0e, 0x3b, 0xc4, 0x27 } };
 
-		IPLContext g_context{ nullptr };
+		IPLContext            g_context{ nullptr };
+		std::filesystem::path g_folder;
+
+		constexpr std::array<const char*, Settings::kHrtfCount> kSofaFiles{ "", "sadie_d1.sofa", "sadie_h12.sofa" };
 
 		struct Hrtf
 		{
 			std::uint32_t              rate, frames;
 			std::atomic<IPLHRTF>       handle;
 			std::atomic<std::uint32_t> users{ 0 };
+			int                        head{ 0 };
 		};
 
 		struct Library
@@ -48,6 +52,7 @@ namespace Binaural
 			std::condition_variable                  wake;
 			std::unordered_map<std::uint64_t, Hrtf*> hrtfs;
 			bool                                     rebuild{ false };
+			bool                                     wakeUp{ false };
 		};
 		Library& g_library = *new Library();
 
@@ -68,20 +73,56 @@ namespace Binaural
 			}
 		};
 
-		IPLHRTF BuildHrtf(std::uint32_t a_rate, std::uint32_t a_frames)
+		std::vector<char> ReadSofa(int a_head)
+		{
+			std::vector<char> data;
+			if (a_head == 0) {
+				return data;
+			}
+			std::ifstream file(g_folder / kSofaFiles[a_head], std::ios::binary | std::ios::ate);
+			if (file) {
+				data.resize(static_cast<std::size_t>(file.tellg()));
+				file.seekg(0);
+				file.read(data.data(), static_cast<std::streamsize>(data.size()));
+			}
+			if (!file || data.empty()) {
+				logger::error("{} could not be read: Steam Audio's built-in HRTF is used", kSofaFiles[a_head]);
+				data.clear();
+			}
+			return data;
+		}
+
+		IPLHRTF BuildHrtf(std::uint32_t a_rate, std::uint32_t a_frames, std::vector<char>& a_sofa)
 		{
 			IPLAudioSettings audio{ static_cast<IPLint32>(a_rate), static_cast<IPLint32>(a_frames) };
 			IPLHRTFSettings  settings{};
-			settings.type = IPL_HRTFTYPE_DEFAULT;
+			settings.type = a_sofa.empty() ? IPL_HRTFTYPE_DEFAULT : IPL_HRTFTYPE_SOFA;
+			settings.sofaData = a_sofa.empty() ? nullptr : reinterpret_cast<const IPLuint8*>(a_sofa.data());
+			settings.sofaDataSize = static_cast<int>(a_sofa.size());
 			settings.volume = Settings::GetSingleton().hrtfVolume;
 			settings.normType = Settings::GetSingleton().rmsNormalization ? IPL_HRTFNORMTYPE_RMS : IPL_HRTFNORMTYPE_NONE;
 			IPLHRTF    hrtf{ nullptr };
 			const auto err = iplHRTFCreate(g_context, &audio, &settings, &hrtf);
+			if (err != IPL_STATUS_SUCCESS && !a_sofa.empty()) {
+				logger::error("The SOFA file could not be loaded for {} Hz ({}): Steam Audio's built-in HRTF is used", a_rate, static_cast<int>(err));
+				a_sofa.clear();
+				return BuildHrtf(a_rate, a_frames, a_sofa);
+			}
 			if (err != IPL_STATUS_SUCCESS) {
 				logger::error("HRTF for {} Hz, {} frames: iplHRTFCreate failed ({})", a_rate, a_frames, static_cast<int>(err));
 				return nullptr;
 			}
 			return hrtf;
+		}
+
+		void RebuildLoop();
+
+		void WakeBuilder()
+		{
+			static std::once_flag once;
+			std::call_once(once, [] { std::thread(RebuildLoop).detach(); });
+			g_library.wakeUp = true;
+			g_library.wake.notify_one();
 		}
 
 		Hrtf* HrtfFor(std::uint32_t a_rate, std::uint32_t a_frames)
@@ -91,12 +132,16 @@ namespace Binaural
 			if (const auto it = g_library.hrtfs.find(key); it != g_library.hrtfs.end()) {
 				return it->second;
 			}
-			const auto handle = BuildHrtf(a_rate, a_frames);
+			std::vector<char> builtIn;
+			const auto        handle = BuildHrtf(a_rate, a_frames, builtIn);
 			auto*      hrtf = handle ? new Hrtf{ a_rate, a_frames, handle } : nullptr;
 			if (hrtf) {
 				logger::info("HRTF ready for {} Hz, {} frames", a_rate, a_frames);
 			}
 			g_library.hrtfs.emplace(key, hrtf);
+			if (hrtf && Settings::GetSingleton().hrtf != 0) {
+				WakeBuilder();
+			}
 			return hrtf;
 		}
 
@@ -104,22 +149,32 @@ namespace Binaural
 		{
 			for (;;) {
 				std::vector<Hrtf*> hrtfs;
+				int                head{ 0 };
 				{
 					std::unique_lock guard(g_library.lock);
-					g_library.wake.wait(guard, [] { return g_library.rebuild; });
-					g_library.rebuild = false;
+					g_library.wake.wait(guard, [] { return g_library.wakeUp; });
+					head = Settings::GetSingleton().hrtf;
 					for (const auto& [key, hrtf] : g_library.hrtfs) {
-						if (hrtf) {
+						if (hrtf && (g_library.rebuild || hrtf->head != head)) {
 							hrtfs.push_back(hrtf);
 						}
 					}
+					g_library.wakeUp = false;
+					g_library.rebuild = false;
 				}
+				auto sofa = hrtfs.empty() ? std::vector<char>{} : ReadSofa(head);
 				for (auto* const hrtf : hrtfs) {
-					const auto next = BuildHrtf(hrtf->rate, hrtf->frames);
+					const auto start = std::chrono::steady_clock::now();
+					const auto next = BuildHrtf(hrtf->rate, hrtf->frames, sofa);
 					if (!next) {
 						continue;
 					}
 					auto previous = hrtf->handle.exchange(next);
+					if (hrtf->head != head) {
+						hrtf->head = head;
+						logger::info("HRTF {} in use for {} Hz, {} frames ({} ms)", sofa.empty() ? "built-in" : kSofaFiles[head], hrtf->rate, hrtf->frames,
+							std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+					}
 					while (hrtf->users.load() != 0) {
 						std::this_thread::sleep_for(1ms);
 					}
@@ -387,6 +442,7 @@ namespace Binaural
 			logger::error("Steam Audio not loaded from {} (error {})", a_phonon.string(), GetLastError());
 			return false;
 		}
+		g_folder = a_phonon.parent_path();
 		IPLContextSettings settings{};
 		settings.version = STEAMAUDIO_VERSION;
 		const auto err = iplContextCreate(&settings, &g_context);
@@ -441,12 +497,8 @@ namespace Binaural
 
 	void RebuildHrtfs()
 	{
-		static std::once_flag once;
-		std::call_once(once, [] { std::thread(RebuildLoop).detach(); });
-		{
-			std::scoped_lock guard(g_library.lock);
-			g_library.rebuild = true;
-		}
-		g_library.wake.notify_one();
+		std::scoped_lock guard(g_library.lock);
+		g_library.rebuild = true;
+		WakeBuilder();
 	}
 }

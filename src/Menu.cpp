@@ -65,6 +65,14 @@ namespace Menu
 				settings.Save();
 			}
 			Tooltip("Turns the plugin on or off.");
+			int hrtf = settings.hrtf;
+			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in", "SADIE D1", "SADIE H12" };
+			if (ui::Combo("HRTF", &hrtf, kHrtfs.data(), static_cast<int>(kHrtfs.size()))) {
+				settings.hrtf = std::clamp(hrtf, 0, Settings::kHrtfCount - 1);
+				Binaural::RebuildHrtfs();
+				settings.Save();
+			}
+			Tooltip("The head used for the HRTF. Steam Audio built-in: the original data. SADIE D1: a dummy head. SADIE H12: a real person. Both SADIE heads come from the SADIE II database of the University of York. Try which one gives you the best direction.");
 			bool rms = settings.rmsNormalization;
 			if (ui::Checkbox("RMS normalization", &rms)) {
 				settings.rmsNormalization = rms;

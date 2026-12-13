@@ -3,6 +3,13 @@
 All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.5] - 2026-12-13
+
+### Added
+- `iHRTF` INI setting and "HRTF" menu list: choose the head used for the HRTF. `0` (default) is Steam Audio's built-in
+  data, `1` SADIE D1 (a dummy head) and `2` SADIE H12 (a real person). It can be changed while playing. If a file is
+  missing or cannot be loaded, the built-in data is used.
+
 ## [1.0.4] - 2026-12-12
 
 ### Added
@@ -71,7 +78,8 @@ First public release.
 - INI settings `bEnabled` and `bLog` (a summary every 10 seconds: binaural audio time, sounds processed, CPU use).
 - Skyrim SE and AE (up to 1.7.104) and Skyrim VR builds.
 
-[1.0.4]: https://github.com/Draugrath/BinauralX/compare/1149454...main
+[1.0.5]: https://github.com/Draugrath/BinauralX/compare/ccf54e1...main
+[1.0.4]: https://github.com/Draugrath/BinauralX/compare/1149454...ccf54e1
 [1.0.3]: https://github.com/Draugrath/BinauralX/compare/42dc8be...1149454
 [1.0.2]: https://github.com/Draugrath/BinauralX/compare/057f761...42dc8be
 [1.0.1]: https://github.com/Draugrath/BinauralX/compare/bb3561a...057f761
