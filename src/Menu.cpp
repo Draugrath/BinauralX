@@ -66,13 +66,13 @@ namespace Menu
 			}
 			Tooltip("Turns the plugin on or off.");
 			int hrtf = settings.hrtf;
-			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in", "SADIE D1", "SADIE H12" };
+			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in (CIPIC HRTF Database, subject 124, real person)", "SADIE II Database, subject D1 (KU100 dummy head)", "SADIE II Database, subject H12 (real person)" };
 			if (ui::Combo("HRTF", &hrtf, kHrtfs.data(), static_cast<int>(kHrtfs.size()))) {
 				settings.hrtf = std::clamp(hrtf, 0, Settings::kHrtfCount - 1);
 				Binaural::RebuildHrtfs();
 				settings.Save();
 			}
-			Tooltip("The head used for the HRTF. Steam Audio built-in: the original data. SADIE D1: a dummy head. SADIE H12: a real person. Both SADIE heads come from the SADIE II database of the University of York. Try which one gives you the best direction.");
+			Tooltip("The head used for the HRTF. CIPIC: Center for Image Processing and Integrated Computing (University of California, Davis). SADIE: Spatial Audio For Domestic Interactive Entertainment (University of York). Choose whatever sounds great to you.");
 			bool rms = settings.rmsNormalization;
 			if (ui::Checkbox("RMS normalization", &rms)) {
 				settings.rmsNormalization = rms;
@@ -96,7 +96,7 @@ namespace Menu
 			if (ui::IsItemDeactivatedAfterEdit()) {
 				settings.Save();
 			}
-			Tooltip("Makes distant voices quieter: NPCs talking, shouting and fighting, and creatures that have voice lines. Other sounds do not change. This is an extra fade on top of the game's own distance fade. It does not replace it, so each voice keeps the fade and range the game gave it. Voices closer than 3 m do not change; the extra fade comes in slowly from 3 m and is at full strength from 8 m. 0.0 (default) is off: only the game's own fade. At full strength, 0.5 makes the game's fade twice as strong, 1.0 three times as strong.");
+			Tooltip("Makes NPC and creature voices fade faster with distance.\n\nAt 1.0, a normal NPC voice gets this much quieter than with this setting off:\n5 m: 1 dB (barely noticeable)\n10 m: 5.5 dB (clearly quieter)\n15 m: 12 dB (less than half as loud)\n20 m: 20 dB (about a quarter as loud)\n\nCloser than 3 m nothing changes. 0.5 gives half of these dB values. 0.7 is the default, 0.0 is off.");
 		}
 
 		void RenderSoundTest()

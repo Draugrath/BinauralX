@@ -75,10 +75,10 @@ public:
 
 	std::atomic<bool>  enabled{ true };
 	std::atomic<bool>  log{ false };
-	std::atomic<int>   hrtf{ 0 };
+	std::atomic<int>   hrtf{ 1 };
 	std::atomic<bool>  rmsNormalization{ true };
 	std::atomic<float> hrtfVolume{ 1.0f };
-	std::atomic<float> distanceEffect{ 0.0f };
+	std::atomic<float> distanceEffect{ 0.7f };
 
 private:
 	struct Entry

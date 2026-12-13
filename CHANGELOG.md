@@ -6,9 +6,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [1.0.5] - 2026-12-13
 
 ### Added
-- `iHRTF` INI setting and "HRTF" menu list: choose the head used for the HRTF. `0` (default) is Steam Audio's built-in
-  data, `1` SADIE D1 (a dummy head) and `2` SADIE H12 (a real person). It can be changed while playing. If a file is
-  missing or cannot be loaded, the built-in data is used.
+- `iHRTF` INI setting and "HRTF" menu list: choose the head used for the HRTF. `0` is Steam Audio's built-in data (CIPIC
+  HRTF Database, subject 124, a real person), `1` (default) SADIE II Database, subject D1 (a KU100 dummy head) and `2`
+  SADIE II Database, subject H12 (a real person). It can be changed while playing. If a file is missing or cannot be
+  loaded, the built-in data is used.
+
+### Changed
+- `fDistanceEffect` is now `0.70` by default instead of `0.0`, so the voice distance fade is on.
+- Clearer description of the voice distance fade, with example values in dB at 5, 10, 15 and 20 m.
 
 ## [1.0.4] - 2026-12-12
 
