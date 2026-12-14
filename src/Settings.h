@@ -13,6 +13,7 @@ public:
 
 	static constexpr const char* kPath = "Data/SKSE/Plugins/BinauralX.ini";
 	static constexpr int         kHrtfCount = 3;
+	static constexpr float       kMaxHrtfVolume = 5.0f;
 
 	void Load()
 	{
@@ -35,7 +36,7 @@ public:
 			} else if (key == "iHRTF") {
 				hrtf = std::clamp(std::atoi(value.c_str()), 0, kHrtfCount - 1);
 			} else if (key == "fHRTFVolume") {
-				hrtfVolume = (std::max)(std::strtof(value.c_str(), nullptr), 0.0f);
+				hrtfVolume = std::fmin(std::fmax(std::strtof(value.c_str(), nullptr), 0.0f), kMaxHrtfVolume);
 			} else if (key == "fDistanceEffect") {
 				distanceEffect = std::clamp(std::strtof(value.c_str(), nullptr), 0.0f, 1.0f);
 			}

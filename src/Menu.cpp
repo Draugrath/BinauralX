@@ -83,8 +83,8 @@ namespace Menu
 			}
 			Tooltip("Root-mean-square normalization: normalizes the HRTF volume to ensure similar volume from all directions, based on the root-mean-square value of each HRTF.");
 			float volume = settings.hrtfVolume;
-			if (ui::SliderFloat("HRTF volume", &volume, 0.0f, 2.0f, "%.2f")) {
-				settings.hrtfVolume = (std::max)(std::round(volume * 100.0f) / 100.0f, 0.0f);
+			if (ui::SliderFloat("HRTF volume", &volume, 0.0f, Settings::kMaxHrtfVolume, "%.2f")) {
+				settings.hrtfVolume = std::clamp(std::round(volume * 100.0f) / 100.0f, 0.0f, Settings::kMaxHrtfVolume);
 				Binaural::RebuildHrtfs();
 			}
 			if (ui::IsItemDeactivatedAfterEdit()) {

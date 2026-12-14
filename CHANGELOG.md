@@ -3,6 +3,12 @@
 All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.9] - 2026-12-14
+
+### Changed
+- `fHRTFVolume` now has a maximum of `5.0` (about 14 dB louder than the default) in the INI and in the menu. Before, the
+  menu slider stopped at `2.0` and the INI had no limit, so a value like `100` made 3D sounds extremely loud.
+
 ## [1.0.8] - 2026-12-14
 
 ### Fixed
@@ -110,7 +116,8 @@ First public release.
 - INI settings `bEnabled` and `bLog` (a summary every 10 seconds: binaural audio time, sounds processed, CPU use).
 - Skyrim SE and AE (up to 1.7.104) and Skyrim VR builds.
 
-[1.0.8]: https://github.com/Draugrath/BinauralX/compare/7e3dd1b...main
+[1.0.9]: https://github.com/Draugrath/BinauralX/compare/129edd6...main
+[1.0.8]: https://github.com/Draugrath/BinauralX/compare/7e3dd1b...129edd6
 [1.0.7]: https://github.com/Draugrath/BinauralX/compare/207abb0...7e3dd1b
 [1.0.6]: https://github.com/Draugrath/BinauralX/compare/56c6571...207abb0
 [1.0.5]: https://github.com/Draugrath/BinauralX/compare/ccf54e1...56c6571
