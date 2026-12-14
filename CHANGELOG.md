@@ -6,12 +6,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [1.1.0] - 2026-12-14
 
 ### Added
-- The in-game menu shows the BinauralX logo at the top of the page (`SKSE/Plugins/BinauralX/BinauralX.png`). Without the
+- The in-game menu shows the BinauralX logo at the top of the page (`SKSE/Plugins/BinauralX/BinauralX.dds`). Without the
   file, the menu works as before.
 
 ### Changed
-- New layout for the in-game menu: the sound settings are on the left, and the sound test is on the right with its buttons
-  placed around a head. In a narrow window the two parts are below each other.
+- New look for the in-game menu: one centred column on a dark blue background, with each name above its setting.
 
 ## [1.0.9] - 2026-12-14
 
