@@ -16,7 +16,20 @@ namespace Menu
 		constexpr ui::ImVec4 kGreen{ 0.45f, 0.85f, 0.45f, 1.0f };
 		constexpr ui::ImVec4 kOrange{ 1.0f, 0.65f, 0.25f, 1.0f };
 
+		constexpr const char* kPicture = "Data/SKSE/Plugins/BinauralX/BinauralX.png";
+		constexpr float       kPictureShape = 484.0f / 768.0f;
+
 		void Line(const std::string& a_text) { ui::TextWrapped("%s", a_text.c_str()); }
+
+		void RenderPicture()
+		{
+			static const auto picture = SKSEMenuFramework::LoadTexture(kPicture);
+			if (!picture) {
+				return;
+			}
+			const float width = (std::min)(ui::GetFontSize() * 10.0f, ui::GetContentRegionAvail().x);
+			ui::Image(picture, { width, width * kPictureShape });
+		}
 
 		void RenderStatus(const Hrtf::Status& a_status)
 		{
@@ -137,6 +150,7 @@ namespace Menu
 
 		void __stdcall Render()
 		{
+			RenderPicture();
 			RenderStatus(Hrtf::GetStatus());
 			ui::SeparatorText("Settings");
 			RenderSettings();
