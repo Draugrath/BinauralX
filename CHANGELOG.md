@@ -8,6 +8,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Added
 - HRTF on stereo 3D sounds (stereo sound files that the game plays from a place in the world). Left and right are added
   together and played from that place. Music, menus and other 2D sounds are not changed.
+- A check that a direction goes to the sound it was calculated for. If another plugin sets the levels of a different
+  sound in between, that sound no longer gets the wrong direction.
 
 ### Fixed
 - A mono sound that the game starts without setting its volume levels played about 10 dB too quiet. It now plays as in the

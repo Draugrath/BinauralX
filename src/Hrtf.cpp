@@ -75,6 +75,7 @@ namespace Hrtf
 		constexpr float         kDistanceStrength = 2.0f;
 		constexpr float         kFadeStart = 210.0f, kFadeFull = 560.0f;
 		constexpr std::uint32_t kFadeSteps = 10;
+		constexpr std::size_t   kGameSoundVoice = 0x128;
 		constexpr std::size_t   kGameSoundDsp = 0x130;
 		constexpr std::uint32_t kVoiceCategory = 0x000876BB, kVoiceGeneralCategory = 0x000876BD;
 
@@ -109,10 +110,11 @@ namespace Hrtf
 			bool               valid;
 			float              x, y, z;
 			Binaural::Distance distance;
+			const void*        voice;
 		};
 		thread_local Pending t_pending{};
 
-		std::atomic<std::uint64_t> g_calcs{ 0 }, g_binauralSets{ 0 }, g_plainSets{ 0 }, g_otherSets{ 0 }, g_nullDest{ 0 }, g_voicesMade{ 0 }, g_voicesFailed{ 0 };
+		std::atomic<std::uint64_t> g_calcs{ 0 }, g_binauralSets{ 0 }, g_plainSets{ 0 }, g_otherSets{ 0 }, g_nullDest{ 0 }, g_otherSounds{ 0 }, g_voicesMade{ 0 }, g_voicesFailed{ 0 };
 		std::atomic<std::int64_t>  g_lastLog{ 0 };
 
 		void LogSummary()
@@ -131,9 +133,9 @@ namespace Hrtf
 				std::scoped_lock guard(g_lock);
 				live = g_voices.size();
 			}
-			logger::info("Last 10 s: {} 3D calculations, {} binaural updates, {} plain updates, {} other sends ({} without destination); voices with the effect {} live, {} made, {} failed; "
+			logger::info("Last 10 s: {} 3D calculations, {} binaural updates, {} plain updates, {} directions kept for another sound, {} other sends ({} without destination); voices with the effect {} live, {} made, {} failed; "
 						 "{:.1f} s binaural audio, {:.1f} s passed through; effect locks {} ({} not binaural); effect time {:.1f} ms ({:.3f} % of one core)",
-				g_calcs.exchange(0), g_binauralSets.exchange(0), g_plainSets.exchange(0), g_otherSets.exchange(0), g_nullDest.exchange(0), live, g_voicesMade.load(), g_voicesFailed.load(),
+				g_calcs.exchange(0), g_binauralSets.exchange(0), g_plainSets.exchange(0), g_otherSounds.exchange(0), g_otherSets.exchange(0), g_nullDest.exchange(0), live, g_voicesMade.load(), g_voicesFailed.load(),
 				c.binauralFrames / 48000.0, c.passFrames / 48000.0, c.locks, c.badLocks, c.effectMs, c.effectMs / 100.0);
 			logger::info("Sample rates of new effects (sound file -> effect): {}", Binaural::TakeRates());
 		}
@@ -188,10 +190,22 @@ namespace Hrtf
 			return inGame(type) ? std::string_view(reinterpret_cast<const char*>(type + 16)) : std::string_view{};
 		}
 
-		bool IsVoiceLine(const DSPSettings* a_dsp)
+		const std::byte* GameSound(const DSPSettings* a_dsp)
 		{
 			const auto* const sound = reinterpret_cast<const std::byte*>(a_dsp) - kGameSoundDsp;
-			if (ClassName(sound) != ".?AVBSXAudio2GameSound@@") {
+			return ClassName(sound) == ".?AVBSXAudio2GameSound@@" ? sound : nullptr;
+		}
+
+		const void* VoiceOf(const DSPSettings* a_dsp)
+		{
+			const auto* const sound = GameSound(a_dsp);
+			return sound ? *reinterpret_cast<const void* const*>(sound + kGameSoundVoice) : nullptr;
+		}
+
+		bool IsVoiceLine(const DSPSettings* a_dsp)
+		{
+			const auto* const sound = GameSound(a_dsp);
+			if (!sound) {
 				return false;
 			}
 			const auto* const category = reinterpret_cast<const RE::BSGameSound*>(sound)->category;
@@ -264,7 +278,7 @@ namespace Hrtf
 			float y = d.x * t.x + d.y * t.y + d.z * t.z;
 			float z = -(d.x * f.x + d.y * f.y + d.z * f.z);
 			Normalize(x, y, z);
-			t_pending = { true, x, y, z, DistanceFor(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), *a_emitter, a_dsp) };
+			t_pending = { true, x, y, z, DistanceFor(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), *a_emitter, a_dsp), VoiceOf(a_dsp) };
 			g_calcs.fetch_add(1, std::memory_order_relaxed);
 		}
 
@@ -294,6 +308,7 @@ namespace Hrtf
 		{
 			SetOutputMatrix_t  original{ nullptr };
 			Binaural::Effect*  effect{ nullptr };
+			bool               otherSound{ false };
 			{
 				std::scoped_lock guard(g_lock);
 				const auto*      c = ClassOf(a_voice);
@@ -301,6 +316,7 @@ namespace Hrtf
 				if (const auto it = g_voices.find(a_voice); it != g_voices.end()) {
 					effect = it->second;
 				}
+				otherSound = t_pending.valid && t_pending.voice != a_voice && g_voices.contains(const_cast<void*>(t_pending.voice));
 			}
 			if (!original) {
 				return E_FAIL;
@@ -314,7 +330,10 @@ namespace Hrtf
 			if (!a_dest) {
 				g_nullDest.fetch_add(1, std::memory_order_relaxed);
 			}
-			if (master && t_pending.valid && a_dstCh == kGameChannels) {
+			if (master && otherSound) {
+				g_otherSounds.fetch_add(1, std::memory_order_relaxed);
+			}
+			if (master && t_pending.valid && !otherSound && a_dstCh == kGameChannels) {
 				double power = 0.0;
 				for (std::uint32_t s = 0; s < layout.in; ++s) {
 					const double fl = a_matrix[0 * layout.in + s], fr = a_matrix[1 * layout.in + s], c = a_matrix[2 * layout.in + s], bl = a_matrix[4 * layout.in + s], br = a_matrix[5 * layout.in + s];
