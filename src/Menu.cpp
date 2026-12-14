@@ -2,6 +2,7 @@
 #include "Menu.h"
 #include "Binaural.h"
 #include "Hrtf.h"
+#include "Recorder.h"
 #include "Settings.h"
 #include "SoundTest.h"
 
@@ -286,6 +287,40 @@ namespace Menu
 			Tooltip("Writes a summary to the log every 10 seconds (binaural audio time, sounds processed and CPU use).");
 		}
 
+		void RenderRecord(const Page& a_page)
+		{
+			const auto  state = Recorder::GetState();
+			const bool  busy = !Recorder::Available() || state == Recorder::State::kRecording || state == Recorder::State::kSaving;
+			std::string label = std::format("Record {} s", Recorder::kSeconds);
+			if (state == Recorder::State::kRecording) {
+				label = std::format("{} s left", Recorder::SecondsLeft());
+			} else if (state == Recorder::State::kSaving) {
+				label = "Saving";
+			} else if (state == Recorder::State::kSaved) {
+				label = "Saved";
+			} else if (state == Recorder::State::kFailed) {
+				label = "Not saved";
+			}
+			const ui::ImVec2 size{ 150.0f * a_page.unit, 34.0f * a_page.unit };
+			ui::SetWindowFontScale(kSmall);
+			ui::PushStyleVar(ui::ImGuiStyleVar_FramePadding, ui::ImVec2{ 0.0f, 0.0f });
+			if (busy) {
+				ui::BeginDisabled();
+			}
+			a_page.At(a_page.width / a_page.unit - 150.0f, 712.0f, size.y);
+			if (ui::Button((label + "###Record").c_str(), size)) {
+				if (const auto folder = logger::log_directory()) {
+					Recorder::Start(*folder);
+				}
+			}
+			if (busy) {
+				ui::EndDisabled();
+			}
+			ui::PopStyleVar();
+			ui::SetWindowFontScale(1.0f);
+			Tooltip("Saves the next 30 seconds of the game's sound as a WAV file in the folder of BinauralX.log. Close the menu and play on while it records. Useful for a bug report: if the problem is not in the file, it comes from something after the game, like Windows or the headset.");
+		}
+
 		void RenderBackground()
 		{
 			const auto  corner = ui::GetWindowPos();
@@ -320,6 +355,7 @@ namespace Menu
 				RenderSettings(page);
 				RenderSoundTest(page);
 				RenderLog(page);
+				RenderRecord(page);
 			}
 			ui::EndChild();
 			ui::PopStyleVar(5);

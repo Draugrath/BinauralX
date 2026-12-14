@@ -109,6 +109,8 @@ set(SOURCES
     "${CMAKE_SOURCE_DIR}/src/SoundTest.cpp"
     "${CMAKE_SOURCE_DIR}/src/SoundTest.h"
     "${CMAKE_SOURCE_DIR}/src/Menu.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Recorder.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Recorder.h"
     "${CMAKE_SOURCE_DIR}/src/Menu.h"
     "${CMAKE_SOURCE_DIR}/include/SKSEMenuFramework.h"
     "${CMAKE_SOURCE_DIR}/include/PCH.h")

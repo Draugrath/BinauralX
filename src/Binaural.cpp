@@ -1,5 +1,6 @@
 #include "PCH.h"
 #include "Binaural.h"
+#include "Recorder.h"
 #include "Settings.h"
 
 namespace Binaural
@@ -557,6 +558,7 @@ namespace Binaural
 			channels = in ? in->nChannels : 0;
 			working = channels == kMixChannels && in->wBitsPerSample == 32;
 			rate = in ? in->nSamplesPerSec : 0;
+			Recorder::SetRate(working ? rate : 0);
 			logger::info("{}: {} ch, {} bit: {}", fold ? "Stereo fold" : "Output check", channels, in ? in->wBitsPerSample : 0, working ? "ready" : "passed through");
 			return S_OK;
 		}
@@ -573,18 +575,29 @@ namespace Binaural
 			auto* const         dst = static_cast<float*>(a_out->buffer);
 			a_out->frames = n;
 			a_out->flags = a_in->flags;
+			float* const record = working ? Recorder::Block(n) : nullptr;
 			if (a_in->flags == kSilent || !src || !dst) {
+				if (record) {
+					std::fill_n(record, n * 2, 0.0f);
+					Recorder::Commit(n);
+				}
 				return;
 			}
 			const bool folding = fold && a_enabled && Settings::GetSingleton().enabled.load(std::memory_order_relaxed);
 			if (!working || !folding) {
-				if (working && !fold) {
+				if (working && (!fold || record)) {
 					Meter meter;
 					for (std::uint32_t i = 0; i < n; ++i) {
 						const auto [l, r] = Mix(src + i * kMixChannels);
 						meter.Add(l, r);
+						Keep(record, i, l, r);
 					}
-					meter.Report();
+					if (!fold) {
+						meter.Report();
+					}
+					if (record) {
+						Recorder::Commit(n);
+					}
 				}
 				if (dst != src) {
 					std::memcpy(dst, src, sizeof(float) * n * channels);
@@ -596,11 +609,15 @@ namespace Binaural
 				float* const d = dst + i * kMixChannels;
 				const auto [l, r] = Mix(src + i * kMixChannels);
 				meter.Add(l, r);
+				Keep(record, i, l, r);
 				d[0] = l * level;
 				d[1] = r * level;
 				d[2] = d[3] = d[4] = d[5] = 0.0f;
 			}
 			meter.Report();
+			if (record) {
+				Recorder::Commit(n);
+			}
 		}
 		virtual std::uint32_t __stdcall CalcInputFrames(std::uint32_t a_frames) { return a_frames; }
 		virtual std::uint32_t __stdcall CalcOutputFrames(std::uint32_t a_frames) { return a_frames; }
@@ -633,6 +650,14 @@ namespace Binaural
 				}
 			}
 		};
+
+		static void Keep(float* a_record, std::uint32_t a_frame, float a_left, float a_right)
+		{
+			if (a_record) {
+				a_record[a_frame * 2] = a_left;
+				a_record[a_frame * 2 + 1] = a_right;
+			}
+		}
 
 		static std::pair<float, float> Mix(const float* a_frame)
 		{

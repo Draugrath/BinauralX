@@ -15,6 +15,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
   - sound processing that is too slow (dropouts),
   - another `x3daudio1_7.dll` in the game folder, for example from another HRTF mod.
 - The log shows the name of the audio device, and other mods that change the same sound functions.
+- New menu button "Record 30 s": saves the next 30 seconds of the game's whole sound as a stereo WAV file (about 12 MB) in
+  the folder of `BinauralX.log`. If a problem is not in the file, it comes from something after the game, like Windows or
+  the headset.
 
 ### Changed
 - New look for the in-game menu: one centred column on a dark blue background, with each name above its setting.
