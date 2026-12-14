@@ -3,6 +3,16 @@
 All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.6] - 2026-12-14
+
+### Added
+- HRTF on stereo 3D sounds (stereo sound files that the game plays from a place in the world). Left and right are added
+  together and played from that place. Music, menus and other 2D sounds are not changed.
+
+### Fixed
+- A mono sound that the game starts without setting its volume levels played about 10 dB too quiet. It now plays as in the
+  original game. No mono sound in the original game files is known to do this; a sound from another mod could.
+
 ## [1.0.5] - 2026-12-13
 
 ### Added
@@ -83,7 +93,8 @@ First public release.
 - INI settings `bEnabled` and `bLog` (a summary every 10 seconds: binaural audio time, sounds processed, CPU use).
 - Skyrim SE and AE (up to 1.7.104) and Skyrim VR builds.
 
-[1.0.5]: https://github.com/Draugrath/BinauralX/compare/ccf54e1...main
+[1.0.6]: https://github.com/Draugrath/BinauralX/compare/56c6571...main
+[1.0.5]: https://github.com/Draugrath/BinauralX/compare/ccf54e1...56c6571
 [1.0.4]: https://github.com/Draugrath/BinauralX/compare/1149454...ccf54e1
 [1.0.3]: https://github.com/Draugrath/BinauralX/compare/42dc8be...1149454
 [1.0.2]: https://github.com/Draugrath/BinauralX/compare/057f761...42dc8be
