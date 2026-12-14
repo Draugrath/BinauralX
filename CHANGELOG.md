@@ -11,6 +11,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - New look for the in-game menu: one centred column on a dark blue background, with each name above its setting.
+- The sound test buttons are placed around a head seen from above, each on the side its sound comes from.
 
 ## [1.0.9] - 2026-12-14
 

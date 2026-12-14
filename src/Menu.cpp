@@ -212,29 +212,59 @@ namespace Menu
 			Tooltip("Makes NPC and creature voices fade faster with distance.\n\nAt 1.0, a normal NPC voice gets this much quieter than with this setting off:\n5 m: 1 dB (barely noticeable)\n10 m: 5.5 dB (clearly quieter)\n15 m: 12 dB (less than half as loud)\n20 m: 20 dB (about a quarter as loud)\n\nCloser than 3 m nothing changes. 0.5 gives half of these dB values. 0.7 is the default, 0.0 is off.");
 		}
 
+		void DrawHead(const Page& a_page, float a_x, float a_middle)
+		{
+			a_page.At(a_x, a_middle, 0.0f);
+			auto* const list = ui::GetWindowDrawList();
+			const auto  centre = ui::GetCursorScreenPos();
+			const auto  fill = ui::GetColorU32(ui::ImGuiCol_Button);
+			const auto  colour = ui::GetColorU32(ui::ImGuiCol_Border);
+			const float line = ui::GetStyle()->FrameBorderSize;
+			const float x = centre.x, y = centre.y, r = 18.0f * a_page.unit;
+			for (const float side : { -1.0f, 1.0f }) {
+				const ui::ImVec2 from{ x + side * r * 1.05f - r * 0.2f, y - r * 0.28f }, to{ x + side * r * 1.05f + r * 0.2f, y + r * 0.38f };
+				ui::ImDrawListManager::AddRectFilled(list, from, to, fill, r * 0.2f, 0);
+				ui::ImDrawListManager::AddRect(list, from, to, colour, r * 0.2f, 0, line);
+			}
+			const ui::ImVec2 left{ x - r * 0.27f, y - r * 0.93f }, tip{ x, y - r * 1.36f }, right{ x + r * 0.27f, y - r * 0.93f };
+			ui::ImDrawListManager::AddTriangleFilled(list, left, tip, right, fill);
+			ui::ImDrawListManager::AddLine(list, left, tip, colour, line);
+			ui::ImDrawListManager::AddLine(list, tip, right, colour, line);
+			ui::ImDrawListManager::AddCircleFilled(list, centre, r, fill, 0);
+			ui::ImDrawListManager::AddCircle(list, centre, r, colour, 0, line);
+		}
+
 		void RenderSoundTest(const Page& a_page)
 		{
-			a_page.Text(0.0f, 586.0f, "Sound test");
+			const float width = a_page.width / a_page.unit;
+			const float scale = (std::min)(width / 540.0f, 1.0f);
+			const float middle = width * 0.5f;
+			const float side = 104.0f * scale;
+			const float edge = width - 50.0f * scale;
+			const ui::ImVec2 size{ 100.0f * scale * a_page.unit, 36.0f * a_page.unit };
+			const auto button = [&](const char* a_label, float a_x, float a_middle) {
+				a_page.At(a_x - 50.0f * scale, a_middle, size.y);
+				return ui::Button(a_label, size);
+			};
+			const auto play = [&](const char* a_label, SoundTest::Position a_position, float a_x, float a_middle) {
+				if (button(a_label, a_x, a_middle)) {
+					SoundTest::Play(a_position);
+				}
+				Tooltip("Enabled on: you hear the HRTF. Enabled off: you hear the original game sound. Switch it for comparison.");
+			};
+			a_page.Text(0.0f, 627.0f, "Sound test");
 			const bool available = SoundTest::Available();
 			if (!available) {
 				ui::BeginDisabled();
 			}
-			constexpr std::array<std::pair<const char*, SoundTest::Position>, 5> kButtons{ { { "Left", SoundTest::Position::kLeft }, { "Right", SoundTest::Position::kRight },
-				{ "Front", SoundTest::Position::kFront }, { "Behind", SoundTest::Position::kBehind }, { "Circle", SoundTest::Position::kCircle } } };
-			const float        step = (a_page.width / a_page.unit + 12.0f) / 6.0f;
-			const ui::ImVec2   size{ (step - 12.0f) * a_page.unit, 40.0f * a_page.unit };
-			float              x = 0.0f;
 			ui::PushStyleVar(ui::ImGuiStyleVar_FramePadding, ui::ImVec2{ 0.0f, 0.0f });
-			for (const auto& [label, position] : kButtons) {
-				a_page.At(x, 626.0f, size.y);
-				if (ui::Button(label, size)) {
-					SoundTest::Play(position);
-				}
-				Tooltip("Enabled on: you hear the HRTF. Enabled off: you hear the original game sound. Switch it for comparison.");
-				x += step;
-			}
-			a_page.At(x, 626.0f, size.y);
-			if (ui::Button("Stop", size)) {
+			DrawHead(a_page, middle, 629.0f);
+			play("Front", SoundTest::Position::kFront, middle, 583.0f);
+			play("Left", SoundTest::Position::kLeft, middle - side, 627.0f);
+			play("Right", SoundTest::Position::kRight, middle + side, 627.0f);
+			play("Behind", SoundTest::Position::kBehind, middle, 671.0f);
+			play("Circle", SoundTest::Position::kCircle, edge, 605.0f);
+			if (button("Stop", edge, 649.0f)) {
 				SoundTest::Stop();
 			}
 			ui::PopStyleVar();
@@ -248,7 +278,7 @@ namespace Menu
 			auto& settings = Settings::GetSingleton();
 			bool  log = settings.log;
 			ui::SetWindowFontScale(kSmall);
-			if (Check(a_page, 0.0f, 692.0f, "Write a summary to the log every 10 seconds", log)) {
+			if (Check(a_page, 0.0f, 712.0f, "Write a summary to the log every 10 seconds", log)) {
 				settings.log = log;
 				settings.Save();
 			}
