@@ -58,7 +58,19 @@ namespace Binaural
 		};
 		Library& g_library = *new Library();
 
-		std::atomic<std::uint64_t> g_binauralFrames{ 0 }, g_passFrames{ 0 }, g_locks{ 0 }, g_badLocks{ 0 }, g_ticks{ 0 };
+		std::atomic<std::uint64_t> g_binauralFrames{ 0 }, g_passFrames{ 0 }, g_locks{ 0 }, g_badLocks{ 0 }, g_ticks{ 0 }, g_passTicks{ 0 };
+		std::atomic<std::uint64_t> g_brokenInput{ 0 }, g_brokenHrtf{ 0 }, g_brokenOutput{ 0 }, g_loudSamples{ 0 }, g_slowPasses{ 0 };
+		std::atomic<float>         g_peak{ 0.0f }, g_slowestMs{ 0.0f }, g_passMs{ 0.0f };
+
+		double TicksPerSecond()
+		{
+			static const double perSecond = [] {
+				LARGE_INTEGER freq;
+				::QueryPerformanceFrequency(&freq);
+				return static_cast<double>(freq.QuadPart);
+			}();
+			return perSecond;
+		}
 
 		std::mutex                           g_rateLock;
 		std::map<std::string, std::uint64_t> g_rates;
@@ -71,7 +83,9 @@ namespace Binaural
 			{
 				LARGE_INTEGER end;
 				::QueryPerformanceCounter(&end);
-				g_ticks.fetch_add(static_cast<std::uint64_t>(end.QuadPart - start.QuadPart), std::memory_order_relaxed);
+				const auto spent = static_cast<std::uint64_t>(end.QuadPart - start.QuadPart);
+				g_ticks.fetch_add(spent, std::memory_order_relaxed);
+				g_passTicks.fetch_add(spent, std::memory_order_relaxed);
 			}
 		};
 
@@ -192,6 +206,22 @@ namespace Binaural
 			bool     on;
 			Distance distance{};
 		};
+	}
+
+	bool Finite(const float* a_data, std::size_t a_count)
+	{
+		std::uint32_t bad = 0;
+		for (std::size_t i = 0; i < a_count; ++i) {
+			bad |= (std::bit_cast<std::uint32_t>(a_data[i]) & 0x7F800000u) == 0x7F800000u ? 1u : 0u;
+		}
+		return bad == 0;
+	}
+
+	void Raise(std::atomic<float>& a_value, float a_new)
+	{
+		float now = a_value.load(std::memory_order_relaxed);
+		while (a_new > now && !a_value.compare_exchange_weak(now, a_new, std::memory_order_relaxed)) {
+		}
 	}
 
 	class Effect final
@@ -370,6 +400,9 @@ namespace Binaural
 			if (silentIn) {
 				zero.assign(n, 0.0f);
 			}
+			if (!silentIn && !Finite(src, static_cast<std::size_t>(n) * layout.in)) {
+				g_brokenInput.fetch_add(1, std::memory_order_relaxed);
+			}
 			float* inData[1]{ silentIn ? zero.data() : const_cast<float*>(src) };
 			if (!silentIn && layout.in == 2) {
 				for (std::uint32_t i = 0; i < n; ++i) {
@@ -404,6 +437,9 @@ namespace Binaural
 			params.hrtf = current->handle.load();
 			tail = iplBinauralEffectApply(effect, &params, &inBuf, &outBuf) == IPL_AUDIOEFFECTSTATE_TAILREMAINING;
 			current->users.fetch_sub(1);
+			if (!Finite(left.data(), n) || !Finite(right.data(), n)) {
+				g_brokenHrtf.fetch_add(1, std::memory_order_relaxed);
+			}
 			for (std::uint32_t i = 0; i < n; ++i) {
 				dst[i * layout.out + layout.left] = left[i];
 				dst[i * layout.out + layout.right] = right[i];
@@ -457,8 +493,8 @@ namespace Binaural
 	class Fold final
 	{
 	public:
-		explicit Fold(float a_level) :
-			level(a_level) {}
+		Fold(float a_level, bool a_fold) :
+			level(a_level), fold(a_fold) {}
 		virtual HRESULT __stdcall QueryInterface(REFIID a_iid, void** a_out)
 		{
 			if (!a_out) {
@@ -520,7 +556,8 @@ namespace Binaural
 			const WAVEFORMATEX* in = a_inCount && a_in ? a_in->format : nullptr;
 			channels = in ? in->nChannels : 0;
 			working = channels == kMixChannels && in->wBitsPerSample == 32;
-			logger::info("Stereo fold: {} ch, {} bit: {}", channels, in ? in->wBitsPerSample : 0, working ? "ready" : "passed through");
+			rate = in ? in->nSamplesPerSec : 0;
+			logger::info("{}: {} ch, {} bit: {}", fold ? "Stereo fold" : "Output check", channels, in ? in->wBitsPerSample : 0, working ? "ready" : "passed through");
 			return S_OK;
 		}
 		virtual void __stdcall UnlockForProcess() {}
@@ -531,6 +568,7 @@ namespace Binaural
 				return;
 			}
 			const std::uint32_t n = a_in->frames;
+			CheckTime(n);
 			const auto* const   src = static_cast<const float*>(a_in->buffer);
 			auto* const         dst = static_cast<float*>(a_out->buffer);
 			a_out->frames = n;
@@ -538,33 +576,92 @@ namespace Binaural
 			if (a_in->flags == kSilent || !src || !dst) {
 				return;
 			}
-			if (!working || !a_enabled || !Settings::GetSingleton().enabled.load(std::memory_order_relaxed)) {
+			const bool folding = fold && a_enabled && Settings::GetSingleton().enabled.load(std::memory_order_relaxed);
+			if (!working || !folding) {
+				if (working && !fold) {
+					Meter meter;
+					for (std::uint32_t i = 0; i < n; ++i) {
+						const auto [l, r] = Mix(src + i * kMixChannels);
+						meter.Add(l, r);
+					}
+					meter.Report();
+				}
 				if (dst != src) {
 					std::memcpy(dst, src, sizeof(float) * n * channels);
 				}
 				return;
 			}
+			Meter meter;
 			for (std::uint32_t i = 0; i < n; ++i) {
-				const float* const s = src + i * kMixChannels;
-				float* const       d = dst + i * kMixChannels;
-				const float        both = kFoldCentre * s[2] + kFoldLfe * s[3];
-				const float        l = kFoldFront * s[0] + both + kFoldRearSame * s[4] + kFoldRearOther * s[5];
-				const float        r = kFoldFront * s[1] + both + kFoldRearSame * s[5] + kFoldRearOther * s[4];
+				float* const d = dst + i * kMixChannels;
+				const auto [l, r] = Mix(src + i * kMixChannels);
+				meter.Add(l, r);
 				d[0] = l * level;
 				d[1] = r * level;
 				d[2] = d[3] = d[4] = d[5] = 0.0f;
 			}
+			meter.Report();
 		}
 		virtual std::uint32_t __stdcall CalcInputFrames(std::uint32_t a_frames) { return a_frames; }
 		virtual std::uint32_t __stdcall CalcOutputFrames(std::uint32_t a_frames) { return a_frames; }
 
 	private:
+		struct Meter
+		{
+			float         peak{ 0.0f };
+			std::uint32_t loud{ 0 }, broken{ 0 };
+
+			void Add(float a_left, float a_right)
+			{
+				const float top = (std::max)(std::fabs(a_left), std::fabs(a_right));
+				if (!std::isfinite(a_left) || !std::isfinite(a_right)) {
+					++broken;
+				} else if (top > 1.0f) {
+					++loud;
+					peak = (std::max)(peak, top);
+				}
+			}
+
+			void Report() const
+			{
+				if (broken) {
+					g_brokenOutput.fetch_add(broken, std::memory_order_relaxed);
+				}
+				if (loud) {
+					g_loudSamples.fetch_add(loud, std::memory_order_relaxed);
+					Raise(g_peak, peak);
+				}
+			}
+		};
+
+		static std::pair<float, float> Mix(const float* a_frame)
+		{
+			const float both = kFoldCentre * a_frame[2] + kFoldLfe * a_frame[3];
+			return { kFoldFront * a_frame[0] + both + kFoldRearSame * a_frame[4] + kFoldRearOther * a_frame[5],
+				kFoldFront * a_frame[1] + both + kFoldRearSame * a_frame[5] + kFoldRearOther * a_frame[4] };
+		}
+
+		void CheckTime(std::uint32_t a_frames) const
+		{
+			if (!rate) {
+				return;
+			}
+			const float spent = static_cast<float>(static_cast<double>(g_passTicks.exchange(0, std::memory_order_relaxed)) * 1000.0 / TicksPerSecond());
+			const float length = static_cast<float>(a_frames) * 1000.0f / static_cast<float>(rate);
+			g_passMs.store(length, std::memory_order_relaxed);
+			Raise(g_slowestMs, spent);
+			if (spent > length * 0.5f) {
+				g_slowPasses.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
+
 		~Fold() = default;
 
 		std::atomic<ULONG> refs{ 1 };
 		bool               working{ false };
-		std::uint32_t      channels{ 0 };
+		std::uint32_t      channels{ 0 }, rate{ 0 };
 		const float        level;
+		const bool         fold;
 	};
 
 	bool Initialize(const std::filesystem::path& a_phonon)
@@ -620,17 +717,20 @@ namespace Binaural
 		}
 	}
 
-	::IUnknown* CreateFold(std::uint32_t a_deviceChannels)
+	::IUnknown* CreateOutput(std::uint32_t a_deviceChannels)
 	{
 		constexpr std::array<float, 6> kFrontShare{ 1.0f, 1.0f, 1.0f, 0.3240f, 0.5581f, 0.9615f };
-		return reinterpret_cast<::IUnknown*>(new Fold(a_deviceChannels < kFrontShare.size() ? 1.0f / kFrontShare[a_deviceChannels] : 1.0f));
+		return reinterpret_cast<::IUnknown*>(new Fold(a_deviceChannels < kFrontShare.size() ? 1.0f / kFrontShare[a_deviceChannels] : 1.0f, a_deviceChannels > 2));
 	}
 
 	Counters TakeCounters()
 	{
-		LARGE_INTEGER freq;
-		::QueryPerformanceFrequency(&freq);
-		return { g_binauralFrames.exchange(0), g_passFrames.exchange(0), g_locks.load(), g_badLocks.load(), static_cast<double>(g_ticks.exchange(0)) * 1000.0 / static_cast<double>(freq.QuadPart) };
+		return { g_binauralFrames.exchange(0), g_passFrames.exchange(0), g_locks.load(), g_badLocks.load(), static_cast<double>(g_ticks.exchange(0)) * 1000.0 / TicksPerSecond() };
+	}
+
+	Problems TakeProblems()
+	{
+		return { g_brokenInput.exchange(0), g_brokenHrtf.exchange(0), g_brokenOutput.exchange(0), g_loudSamples.exchange(0), g_slowPasses.exchange(0), g_peak.exchange(0.0f), g_slowestMs.exchange(0.0f), g_passMs.load() };
 	}
 
 	void RebuildHrtfs()

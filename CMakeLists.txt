@@ -128,7 +128,7 @@ target_precompile_headers(${PROJECT_NAME} PRIVATE include/PCH.h)
 set(STEAMAUDIO_DIR "${LIB_DIR}/steamaudio")
 set(XAUDIO27_DIR "${LIB_DIR}/dxsdk-xaudio27")
 target_include_directories(${PROJECT_NAME} PRIVATE "${STEAMAUDIO_DIR}/include" "${XAUDIO27_DIR}/include")
-target_link_libraries(${PROJECT_NAME} PRIVATE spdlog::spdlog fmt::fmt "${STEAMAUDIO_DIR}/lib/windows-x64/phonon.lib" delayimp.lib)
+target_link_libraries(${PROJECT_NAME} PRIVATE spdlog::spdlog fmt::fmt "${STEAMAUDIO_DIR}/lib/windows-x64/phonon.lib" delayimp.lib version.lib)
 target_link_options(${PROJECT_NAME} PRIVATE /DELAYLOAD:phonon.dll)
 
 set(HR_DIST_PLUGIN_DIR "${CMAKE_SOURCE_DIR}/dist/BinauralX/SKSE/Plugins")

@@ -27,7 +27,7 @@ namespace Binaural
 	::IUnknown* AsUnknown(Effect* a_effect);
 	void        SetDirection(Effect* a_effect, bool a_on, float a_x, float a_y, float a_z, const Distance& a_distance = {});
 	void        Release(Effect* a_effect);
-	::IUnknown* CreateFold(std::uint32_t a_deviceChannels);
+	::IUnknown* CreateOutput(std::uint32_t a_deviceChannels);
 
 	struct Counters
 	{
@@ -35,6 +35,13 @@ namespace Binaural
 		double        effectMs;
 	};
 	Counters TakeCounters();
+
+	struct Problems
+	{
+		std::uint64_t brokenInput{ 0 }, brokenHrtf{ 0 }, brokenOutput{ 0 }, loudSamples{ 0 }, slowPasses{ 0 };
+		float         peak{ 0.0f }, slowestMs{ 0.0f }, passMs{ 0.0f };
+	};
+	Problems TakeProblems();
 
 	void RebuildHrtfs();
 }

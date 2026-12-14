@@ -8,6 +8,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Added
 - The in-game menu shows the BinauralX logo at the top of the page (`SKSE/Plugins/BinauralX/BinauralX.dds`). Without the
   file, the menu works as before.
+- `BinauralX.log` now warns about problems, without `bLog`. Each warning is written at most once every 10 seconds, and
+  only if something is wrong:
+  - invalid positions from the game (camera, headset or sound),
+  - sound that is too loud or broken, and where it started,
+  - sound processing that is too slow (dropouts),
+  - another `x3daudio1_7.dll` in the game folder, for example from another HRTF mod.
+- The log shows the name of the audio device, and other mods that change the same sound functions.
 
 ### Changed
 - New look for the in-game menu: one centred column on a dark blue background, with each name above its setting.

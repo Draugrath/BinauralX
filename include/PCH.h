@@ -5,6 +5,7 @@
 #include <string_view>
 #include <vector>
 #include <array>
+#include <bit>
 #include <filesystem>
 #include <chrono>
 #include <cmath>

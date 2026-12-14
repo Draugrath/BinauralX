@@ -42,6 +42,8 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	SKSE::GetMessagingInterface()->RegisterListener([](SKSE::MessagingInterface::Message* a_message) {
 		if (a_message->type == SKSE::MessagingInterface::kPostLoad && Menu::Register() && !Settings::GetSingleton().enabled) {
 			Hrtf::Install();
+		} else if (a_message->type == SKSE::MessagingInterface::kDataLoaded) {
+			Hrtf::CheckOtherMods();
 		}
 	});
 	return true;

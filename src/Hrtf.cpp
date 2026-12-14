@@ -49,6 +49,12 @@ namespace Hrtf
 		{
 			std::uint32_t flags, channels, rate;
 		};
+		struct PerformanceData
+		{
+			std::uint64_t audioCycles, totalCycles;
+			std::uint32_t minimumCycles, maximumCycles, memory, latency, glitches;
+			std::uint32_t voices[8];
+		};
 #pragma pack(pop)
 		static_assert(sizeof(VoiceSends) == 12 && sizeof(SendDescriptor) == 12 && sizeof(VoiceDetails) == 12);
 		static_assert(sizeof(EffectChain) == 12 && sizeof(EffectDescriptor) == 16);
@@ -58,6 +64,7 @@ namespace Hrtf
 		using CreateMasteringVoice_t = HRESULT(__stdcall*)(void*, void**, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const void*);
 		using CreateSourceVoice_t = HRESULT(__stdcall*)(void*, void**, const WAVEFORMATEX*, std::uint32_t, float, void*, const void*, const EffectChain*);
 		using GetDeviceDetails_t = HRESULT(__stdcall*)(void*, std::uint32_t, void*);
+		using GetPerformanceData_t = void(__stdcall*)(void*, PerformanceData*);
 		using GetVoiceDetails_t = void(__stdcall*)(void*, VoiceDetails*);
 		using SetOutputMatrix_t = HRESULT(__stdcall*)(void*, void*, std::uint32_t, std::uint32_t, const float*, std::uint32_t);
 		using DestroyVoice_t = void(__stdcall*)(void*);
@@ -68,6 +75,7 @@ namespace Hrtf
 		constexpr std::size_t   kGetDeviceDetails = 4;
 		constexpr std::size_t   kCreateSourceVoice = 8;
 		constexpr std::size_t   kCreateMasteringVoice = 10;
+		constexpr std::size_t   kGetPerformanceData = 14;
 		constexpr std::size_t   kSetOutputMatrix = 16;
 		constexpr std::size_t   kDestroyVoice = 18;
 		constexpr double        kFront = 81.0 / 275.0, kCentre = 229.0 / 1100.0, kRearSame = 277.0 / 1100.0, kRearOther = 17.0 / 110.0;
@@ -115,7 +123,191 @@ namespace Hrtf
 		thread_local Pending t_pending{};
 
 		std::atomic<std::uint64_t> g_calcs{ 0 }, g_binauralSets{ 0 }, g_plainSets{ 0 }, g_otherSets{ 0 }, g_nullDest{ 0 }, g_otherSounds{ 0 }, g_voicesMade{ 0 }, g_voicesFailed{ 0 };
-		std::atomic<std::int64_t>  g_lastLog{ 0 };
+		std::atomic<std::uint64_t> g_badListener{ 0 }, g_badSound{ 0 }, g_badVolume{ 0 };
+		std::atomic<std::int64_t>  g_lastLog{ 0 }, g_lastCheck{ 0 };
+
+		std::int64_t Now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+		std::wstring FilePath(HMODULE a_module)
+		{
+			std::wstring buffer(32768, L'\0');
+			buffer.resize(GetModuleFileNameW(a_module, buffer.data(), static_cast<DWORD>(buffer.size())));
+			return buffer;
+		}
+
+		bool FromWindows(const std::wstring& a_path)
+		{
+			std::wstring system(MAX_PATH, L'\0');
+			system.resize(GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size())));
+			if (!system.empty() && _wcsnicmp(a_path.c_str(), system.c_str(), system.size()) == 0) {
+				return true;
+			}
+			DWORD                  ignored{};
+			std::vector<std::byte> info(GetFileVersionInfoSizeW(a_path.c_str(), &ignored));
+			struct Language
+			{
+				WORD language, codePage;
+			}* languages{ nullptr };
+			UINT size{};
+			if (info.empty() || !GetFileVersionInfoW(a_path.c_str(), 0, static_cast<DWORD>(info.size()), info.data()) ||
+				!VerQueryValueW(info.data(), L"\\VarFileInfo\\Translation", reinterpret_cast<void**>(&languages), &size) || size < sizeof(Language)) {
+				return false;
+			}
+			wchar_t*   company{ nullptr };
+			const auto key = std::format(L"\\StringFileInfo\\{:04x}{:04x}\\CompanyName", languages->language, languages->codePage);
+			return VerQueryValueW(info.data(), key.c_str(), reinterpret_cast<void**>(&company), &size) && size && std::wstring_view(company).starts_with(L"Microsoft");
+		}
+
+		std::string Utf8(std::wstring_view a_text)
+		{
+			const auto  length = static_cast<int>(a_text.size());
+			std::string text(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, a_text.data(), length, nullptr, 0, nullptr, nullptr)), '\0');
+			WideCharToMultiByte(CP_UTF8, 0, a_text.data(), length, text.data(), static_cast<int>(text.size()), nullptr, nullptr);
+			return text;
+		}
+
+		HMODULE ModuleOf(const void* a_address)
+		{
+			HMODULE module{ nullptr };
+			GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(a_address), &module);
+			return module;
+		}
+
+		const void* JumpTarget(const void* a_code)
+		{
+			const auto* const code = static_cast<const std::uint8_t*>(a_code);
+			std::int32_t      offset{};
+			if (code[0] == 0xE9) {
+				std::memcpy(&offset, code + 1, sizeof(offset));
+				return code + 5 + offset;
+			}
+			const std::size_t prefix = code[0] == 0x48 ? 1 : 0;
+			const void*       target{ nullptr };
+			if (code[prefix] == 0xFF && code[prefix + 1] == 0x25) {
+				std::memcpy(&offset, code + prefix + 2, sizeof(offset));
+				std::memcpy(&target, code + prefix + 6 + offset, sizeof(target));
+			} else if (code[0] == 0x48 && code[1] == 0xB8 && code[10] == 0xFF && code[11] == 0xE0) {
+				std::memcpy(&target, code + 2, sizeof(target));
+			}
+			return target;
+		}
+
+		std::string OtherOwner(const void* a_function)
+		{
+			const auto  self = ModuleOf(reinterpret_cast<const void*>(&OtherOwner));
+			const void* code = a_function;
+			bool        known = true;
+			for (int i = 0; code && i < 5; ++i) {
+				const auto module = ModuleOf(code);
+				known = module != nullptr;
+				if (module == self) {
+					return {};
+				}
+				if (module) {
+					const auto path = FilePath(module);
+					if (!FromWindows(path)) {
+						return Utf8(std::filesystem::path(path).filename().native());
+					}
+				}
+				code = JumpTarget(code);
+			}
+			return known ? std::string{} : "unknown code";
+		}
+
+		void NoteOwner(std::string_view a_name, const void* a_function)
+		{
+			static std::mutex                      lock;
+			static std::unordered_set<std::string> seen;
+			const auto                             owner = OtherOwner(a_function);
+			if (owner.empty()) {
+				return;
+			}
+			auto             text = std::format("{} is also changed by {}", a_name, owner);
+			std::scoped_lock guard(lock);
+			if (const auto [it, added] = seen.insert(std::move(text)); added) {
+				logger::info("Other sound mod: {}", *it);
+			}
+		}
+
+		void FindOtherMods();
+
+		struct Found
+		{
+			std::uint64_t      listener{ 0 }, sound{ 0 }, volume{ 0 }, dropouts{ 0 };
+			Binaural::Problems audio{};
+
+			bool Positions() const { return listener || sound; }
+			bool Broken() const { return volume || audio.brokenInput || audio.brokenHrtf || audio.brokenOutput; }
+			bool Slow() const { return dropouts || audio.slowPasses; }
+		};
+
+		void LogProblems()
+		{
+			const auto now = Now();
+			auto       last = g_lastCheck.load(std::memory_order_relaxed);
+			if (now - last < 1000 || !g_lastCheck.compare_exchange_strong(last, now)) {
+				return;
+			}
+			static std::mutex    lock;
+			static Found         found;
+			static std::int64_t  written = now - 10000;
+			static std::uint32_t glitches = 0;
+			std::scoped_lock     guard(lock);
+			const auto audio = Binaural::TakeProblems();
+			found.listener += g_badListener.exchange(0);
+			found.sound += g_badSound.exchange(0);
+			found.volume += g_badVolume.exchange(0);
+			found.audio.brokenInput += audio.brokenInput;
+			found.audio.brokenHrtf += audio.brokenHrtf;
+			found.audio.brokenOutput += audio.brokenOutput;
+			found.audio.loudSamples += audio.loudSamples;
+			found.audio.slowPasses += audio.slowPasses;
+			found.audio.peak = (std::max)(found.audio.peak, audio.peak);
+			found.audio.slowestMs = (std::max)(found.audio.slowestMs, audio.slowestMs);
+			found.audio.passMs = audio.passMs;
+			if (g_engine) {
+				PerformanceData data{};
+				reinterpret_cast<GetPerformanceData_t>((*static_cast<void***>(g_engine))[kGetPerformanceData])(g_engine, &data);
+				found.dropouts += data.glitches > glitches ? data.glitches - glitches : 0;
+				glitches = data.glitches;
+			}
+			if (now - written < 10000) {
+				return;
+			}
+			const bool any = found.Positions() || found.Broken() || found.audio.loudSamples || found.Slow();
+			if (found.Positions()) {
+				logger::warn("Invalid positions from the game: camera or headset {} times, sounds {} times", found.listener, found.sound);
+			}
+			if (found.Broken()) {
+				logger::warn("Broken sound: invalid volumes from the game {}, broken blocks in the game's sounds {}, broken blocks after the HRTF {}, broken samples in the output {}", found.volume, found.audio.brokenInput,
+					found.audio.brokenHrtf, found.audio.brokenOutput);
+			}
+			if (found.audio.loudSamples) {
+				logger::warn("Sound too loud: up to {:.1f} dB over the limit, {} samples (HRTF {}, HRTF volume {:.2f})", 20.0f * std::log10(found.audio.peak), found.audio.loudSamples,
+					Settings::GetSingleton().enabled ? "on" : "off", Settings::GetSingleton().hrtfVolume.load());
+			}
+			if (found.Slow()) {
+				logger::warn("Sound processing too slow: {} dropouts, BinauralX needed up to {:.2f} ms of the {:.1f} ms available, {} times more than half", found.dropouts, found.audio.slowestMs, found.audio.passMs,
+					found.audio.slowPasses);
+			}
+			if (any) {
+				FindOtherMods();
+				written = now;
+			}
+			found = {};
+		}
+
+		bool Finite(const X3DAUDIO_VECTOR& a_vector) { return std::isfinite(a_vector.x) && std::isfinite(a_vector.y) && std::isfinite(a_vector.z); }
+		bool Direction(const X3DAUDIO_VECTOR& a_vector) { return Finite(a_vector) && a_vector.x * a_vector.x + a_vector.y * a_vector.y + a_vector.z * a_vector.z > 0.25f; }
+
+		void CheckPositions(const X3DAUDIO_LISTENER& a_listener, const X3DAUDIO_EMITTER& a_emitter)
+		{
+			if (!Finite(a_listener.Position) || !Direction(a_listener.OrientFront) || !Direction(a_listener.OrientTop)) {
+				g_badListener.fetch_add(1, std::memory_order_relaxed);
+			} else if (!Finite(a_emitter.Position)) {
+				g_badSound.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
 
 		void LogSummary()
 		{
@@ -270,6 +462,7 @@ namespace Hrtf
 			if (!g_active.load(std::memory_order_relaxed) || !Settings::GetSingleton().enabled.load(std::memory_order_relaxed) || !(a_flags & kCalculateMatrix) || !a_dsp || !a_listener || !a_emitter || (a_dsp->src != 1 && a_dsp->src != 2) || a_dsp->dst != kGameChannels) {
 				return;
 			}
+			CheckPositions(*a_listener, *a_emitter);
 			const auto& f = a_listener->OrientFront;
 			const auto& t = a_listener->OrientTop;
 			const X3DAUDIO_VECTOR r{ t.y * f.z - t.z * f.y, t.z * f.x - t.x * f.z, t.x * f.y - t.y * f.x };
@@ -293,12 +486,54 @@ namespace Hrtf
 			return nullptr;
 		}
 
+		std::string_view SlotName(std::size_t a_slot)
+		{
+			switch (a_slot) {
+			case kCreateSourceVoice:
+				return "CreateSourceVoice";
+			case kCreateMasteringVoice:
+				return "CreateMasteringVoice";
+			case kSetOutputMatrix:
+				return "SetOutputMatrix";
+			default:
+				return "DestroyVoice";
+			}
+		}
+
+		void FindOtherMods()
+		{
+			const auto import = [](std::string_view a_dll, std::string_view a_name) {
+				if (const auto address = SKSE::GetIATAddr(a_dll, a_name)) {
+					NoteOwner(a_name, *reinterpret_cast<void* const*>(address));
+				}
+			};
+			import("X3DAudio1_7.dll", "X3DAudioCalculate");
+			import("ole32.dll", "CoCreateInstance");
+			if (g_engine) {
+				auto** const vtable = *static_cast<void***>(g_engine);
+				NoteOwner(SlotName(kCreateMasteringVoice), vtable[kCreateMasteringVoice]);
+				NoteOwner(SlotName(kCreateSourceVoice), vtable[kCreateSourceVoice]);
+			}
+			std::vector<void**> classes;
+			{
+				std::scoped_lock guard(g_lock);
+				for (const auto& c : g_classes) {
+					classes.push_back(c.vtable);
+				}
+			}
+			for (auto** const vtable : classes) {
+				NoteOwner(SlotName(kSetOutputMatrix), vtable[kSetOutputMatrix]);
+				NoteOwner(SlotName(kDestroyVoice), vtable[kDestroyVoice]);
+			}
+		}
+
 		template <class T>
 		T PatchSlot(void** a_vtable, std::size_t a_slot, void* a_thunk)
 		{
 			DWORD old{};
 			VirtualProtect(&a_vtable[a_slot], sizeof(void*), PAGE_EXECUTE_READWRITE, &old);
 			const auto original = reinterpret_cast<T>(a_vtable[a_slot]);
+			NoteOwner(SlotName(a_slot), a_vtable[a_slot]);
 			a_vtable[a_slot] = a_thunk;
 			VirtualProtect(&a_vtable[a_slot], sizeof(void*), old, &old);
 			return original;
@@ -343,6 +578,9 @@ namespace Hrtf
 					m[3 * layout.out + layout.plain + s] = a_matrix[3 * layout.in + s];
 				}
 				const double gain = std::sqrt(power / layout.in) * kBinauralLevel / kFront;
+				if (!std::isfinite(gain)) {
+					g_badVolume.fetch_add(1, std::memory_order_relaxed);
+				}
 				m[0 * layout.out + layout.left] = static_cast<float>(gain);
 				m[1 * layout.out + layout.right] = static_cast<float>(gain);
 				Binaural::SetDirection(effect, true, t_pending.x, t_pending.y, t_pending.z, t_pending.distance);
@@ -362,6 +600,7 @@ namespace Hrtf
 				}
 			}
 			LogSummary();
+			LogProblems();
 			return original(a_voice, a_dest, layout.out, a_dstCh, m.data(), a_op);
 		}
 
@@ -470,26 +709,28 @@ namespace Hrtf
 			const auto                  get = reinterpret_cast<GetDeviceDetails_t>((*static_cast<void***>(a_engine))[kGetDeviceDetails]);
 			std::uint16_t               channels{};
 			std::uint32_t               rate{};
+			std::array<wchar_t, 256>    name{};
 			const auto                  hr = get(a_engine, a_device, details.data());
 			if (SUCCEEDED(hr)) {
 				std::memcpy(&channels, details.data() + 1028 + 2, sizeof(channels));
 				std::memcpy(&rate, details.data() + 1028 + 4, sizeof(rate));
+				std::memcpy(name.data(), details.data() + 512, sizeof(name) - sizeof(wchar_t));
 			}
 			const bool on = a_channels == kGameChannels;
 			HRESULT    result = E_FAIL;
-			if (on && channels > 2) {
+			if (on && channels >= 2) {
 				const auto* const             chain = static_cast<const EffectChain*>(a_chain);
 				std::vector<EffectDescriptor> descriptors;
 				if (chain && chain->count && chain->descriptors) {
 					descriptors.assign(chain->descriptors, chain->descriptors + chain->count);
 				}
-				auto* const fold = Binaural::CreateFold(channels);
-				descriptors.push_back({ fold, TRUE, kGameChannels });
-				const EffectChain withFold{ static_cast<std::uint32_t>(descriptors.size()), descriptors.data() };
-				result = g_createMasteringVoice(a_engine, a_voice, a_channels, a_rate, a_flags, a_device, &withFold);
-				fold->Release();
+				auto* const output = Binaural::CreateOutput(channels);
+				descriptors.push_back({ output, TRUE, kGameChannels });
+				const EffectChain withOutput{ static_cast<std::uint32_t>(descriptors.size()), descriptors.data() };
+				result = g_createMasteringVoice(a_engine, a_voice, a_channels, a_rate, a_flags, a_device, &withOutput);
+				output->Release();
 				if (FAILED(result)) {
-					logger::error("Output with the stereo fold failed (0x{:X}); made without it", static_cast<std::uint32_t>(result));
+					logger::error("Output with the {} failed (0x{:X}); made without it", channels > 2 ? "stereo fold" : "output check", static_cast<std::uint32_t>(result));
 				}
 			}
 			if (FAILED(result)) {
@@ -504,7 +745,7 @@ namespace Hrtf
 			g_deviceChannels.store(channels);
 			g_deviceRate.store(rate);
 			g_state.store(on ? State::kReady : State::kWrongMix);
-			logger::info("Game mix {} channels, device {} channels {} Hz: {}", a_channels, channels, rate, on ? "binaural on for 3D sounds" : "nothing changed (not a 6 channel game mix)");
+			logger::info("Game mix {} channels, device {} channels {} Hz ({}): {}", a_channels, channels, rate, Utf8(name.data()), on ? "binaural on for 3D sounds" : "nothing changed (not a 6 channel game mix)");
 			return result;
 		}
 
@@ -521,6 +762,14 @@ namespace Hrtf
 			return result;
 		}
 
+		void CheckOtherHrtf()
+		{
+			const auto module = GetModuleHandleW(L"X3DAudio1_7.dll");
+			if (module && !FromWindows(FilePath(module))) {
+				logger::warn("Another x3daudio1_7.dll is installed in the game folder, probably another HRTF mod. Remove it: the game can crash with both");
+			}
+		}
+
 		std::filesystem::path PhononPath()
 		{
 			HMODULE self{ nullptr };
@@ -535,6 +784,7 @@ namespace Hrtf
 	void Install()
 	{
 		g_state.store(State::kFailed);
+		CheckOtherHrtf();
 		if (!Binaural::Initialize(PhononPath())) {
 			logger::error("Nothing installed");
 			return;
@@ -545,6 +795,7 @@ namespace Hrtf
 			return;
 		}
 		g_coCreateInstance = reinterpret_cast<CoCreateInstance_t>(create);
+		NoteOwner("CoCreateInstance", reinterpret_cast<const void*>(create));
 		const auto calculate = SKSE::PatchIAT(CalculateThunk, "X3DAudio1_7.dll", "X3DAudioCalculate");
 		if (!calculate) {
 			SKSE::PatchIAT(create, "ole32.dll", "CoCreateInstance");
@@ -552,8 +803,16 @@ namespace Hrtf
 			return;
 		}
 		g_next = reinterpret_cast<Calculate_t>(calculate);
+		NoteOwner("X3DAudioCalculate", reinterpret_cast<const void*>(calculate));
 		g_state.store(State::kWaiting);
 		logger::info("Installed: X3DAudioCalculate and CoCreateInstance imports");
+	}
+
+	void CheckOtherMods()
+	{
+		if (g_next) {
+			FindOtherMods();
+		}
 	}
 
 	Status GetStatus() { return { g_state.load(), g_gameChannels.load(), g_deviceChannels.load(), g_deviceRate.load() }; }

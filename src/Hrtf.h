@@ -3,6 +3,7 @@
 namespace Hrtf
 {
 	void Install();
+	void CheckOtherMods();
 
 	enum class State
 	{
