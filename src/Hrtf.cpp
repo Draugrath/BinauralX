@@ -35,7 +35,22 @@ namespace Hrtf
 			std::uint32_t           count;
 			const EffectDescriptor* descriptors;
 		};
+		struct SendDescriptor
+		{
+			std::uint32_t flags;
+			void*         voice;
+		};
+		struct VoiceSends
+		{
+			std::uint32_t         count;
+			const SendDescriptor* descriptors;
+		};
+		struct VoiceDetails
+		{
+			std::uint32_t flags, channels, rate;
+		};
 #pragma pack(pop)
+		static_assert(sizeof(VoiceSends) == 12 && sizeof(SendDescriptor) == 12 && sizeof(VoiceDetails) == 12);
 		static_assert(sizeof(EffectChain) == 12 && sizeof(EffectDescriptor) == 16);
 
 		using Calculate_t = void (*)(const void*, const X3DAUDIO_LISTENER*, const X3DAUDIO_EMITTER*, std::uint32_t, DSPSettings*);
@@ -43,12 +58,13 @@ namespace Hrtf
 		using CreateMasteringVoice_t = HRESULT(__stdcall*)(void*, void**, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const void*);
 		using CreateSourceVoice_t = HRESULT(__stdcall*)(void*, void**, const WAVEFORMATEX*, std::uint32_t, float, void*, const void*, const EffectChain*);
 		using GetDeviceDetails_t = HRESULT(__stdcall*)(void*, std::uint32_t, void*);
+		using GetVoiceDetails_t = void(__stdcall*)(void*, VoiceDetails*);
 		using SetOutputMatrix_t = HRESULT(__stdcall*)(void*, void*, std::uint32_t, std::uint32_t, const float*, std::uint32_t);
 		using DestroyVoice_t = void(__stdcall*)(void*);
 
 		constexpr std::uint32_t kCalculateMatrix = 0x1;
 		constexpr std::uint32_t kGameChannels = 6;
-		constexpr std::uint32_t kOut = 3;
+		constexpr std::size_t   kGetVoiceDetails = 0;
 		constexpr std::size_t   kGetDeviceDetails = 4;
 		constexpr std::size_t   kCreateSourceVoice = 8;
 		constexpr std::size_t   kCreateMasteringVoice = 10;
@@ -237,7 +253,7 @@ namespace Hrtf
 		{
 			g_next(a_instance, a_listener, a_emitter, a_flags, a_dsp);
 			t_pending.valid = false;
-			if (!g_active.load(std::memory_order_relaxed) || !Settings::GetSingleton().enabled.load(std::memory_order_relaxed) || !(a_flags & kCalculateMatrix) || !a_dsp || !a_listener || !a_emitter || a_dsp->src != 1 || a_dsp->dst != kGameChannels) {
+			if (!g_active.load(std::memory_order_relaxed) || !Settings::GetSingleton().enabled.load(std::memory_order_relaxed) || !(a_flags & kCalculateMatrix) || !a_dsp || !a_listener || !a_emitter || (a_dsp->src != 1 && a_dsp->src != 2) || a_dsp->dst != kGameChannels) {
 				return;
 			}
 			const auto& f = a_listener->OrientFront;
@@ -292,19 +308,24 @@ namespace Hrtf
 			if (!effect || !a_matrix || a_dstCh == 0 || a_dstCh > 64) {
 				return original(a_voice, a_dest, a_srcCh, a_dstCh, a_matrix, a_op);
 			}
-			std::array<float, kOut * 64> m{};
+			const auto&           layout = Binaural::LayoutOf(effect);
+			std::array<float, Binaural::kStereo.out * 64> m{};
 			const bool                   master = a_dest == g_master || a_dest == nullptr;
 			if (!a_dest) {
 				g_nullDest.fetch_add(1, std::memory_order_relaxed);
 			}
 			if (master && t_pending.valid && a_dstCh == kGameChannels) {
-				const double fl = a_matrix[0 * a_srcCh], fr = a_matrix[1 * a_srcCh], c = a_matrix[2 * a_srcCh], bl = a_matrix[4 * a_srcCh], br = a_matrix[5 * a_srcCh];
-				const double foldLeft = kFront * fl + kCentre * c + kRearSame * bl + kRearOther * br;
-				const double foldRight = kFront * fr + kCentre * c + kRearSame * br + kRearOther * bl;
-				const double gain = std::sqrt(foldLeft * foldLeft + foldRight * foldRight) * kBinauralLevel / kFront;
-				m[0 * kOut + 0] = static_cast<float>(gain);
-				m[1 * kOut + 1] = static_cast<float>(gain);
-				m[3 * kOut + 2] = a_matrix[3 * a_srcCh];
+				double power = 0.0;
+				for (std::uint32_t s = 0; s < layout.in; ++s) {
+					const double fl = a_matrix[0 * layout.in + s], fr = a_matrix[1 * layout.in + s], c = a_matrix[2 * layout.in + s], bl = a_matrix[4 * layout.in + s], br = a_matrix[5 * layout.in + s];
+					const double foldLeft = kFront * fl + kCentre * c + kRearSame * bl + kRearOther * br;
+					const double foldRight = kFront * fr + kCentre * c + kRearSame * br + kRearOther * bl;
+					power += foldLeft * foldLeft + foldRight * foldRight;
+					m[3 * layout.out + layout.plain + s] = a_matrix[3 * layout.in + s];
+				}
+				const double gain = std::sqrt(power / layout.in) * kBinauralLevel / kFront;
+				m[0 * layout.out + layout.left] = static_cast<float>(gain);
+				m[1 * layout.out + layout.right] = static_cast<float>(gain);
 				Binaural::SetDirection(effect, true, t_pending.x, t_pending.y, t_pending.z, t_pending.distance);
 				t_pending.valid = false;
 				g_binauralSets.fetch_add(1, std::memory_order_relaxed);
@@ -316,11 +337,13 @@ namespace Hrtf
 					g_otherSets.fetch_add(1, std::memory_order_relaxed);
 				}
 				for (std::uint32_t d = 0; d < a_dstCh; ++d) {
-					m[d * kOut + 2] = a_matrix[d * a_srcCh];
+					for (std::uint32_t s = 0; s < layout.in; ++s) {
+						m[d * layout.out + layout.plain + s] = a_matrix[d * layout.in + s];
+					}
 				}
 			}
 			LogSummary();
-			return original(a_voice, a_dest, kOut, a_dstCh, m.data(), a_op);
+			return original(a_voice, a_dest, layout.out, a_dstCh, m.data(), a_op);
 		}
 
 		void __stdcall DestroyVoiceThunk(void* a_voice)
@@ -342,15 +365,51 @@ namespace Hrtf
 			Binaural::Release(effect);
 		}
 
+		void KeepDefaultLevels(void* a_voice, SetOutputMatrix_t a_set, const void* a_sends, bool a_gameEngine, const Binaural::Layout& a_layout)
+		{
+			const auto set = [&](void* a_dest, std::uint32_t a_channels) {
+				if (a_channels == 0 || a_channels > 64) {
+					return;
+				}
+				std::array<float, Binaural::kStereo.out * 64> m{};
+				if (a_channels == 1) {
+					for (std::uint32_t s = 0; s < a_layout.in; ++s) {
+						m[a_layout.plain + s] = 1.0f / static_cast<float>(a_layout.in);
+					}
+				} else {
+					m[0 * a_layout.out + a_layout.plain] = 1.0f;
+					m[1 * a_layout.out + a_layout.plain + a_layout.in - 1] = 1.0f;
+				}
+				a_set(a_voice, a_dest, a_layout.out, a_channels, m.data(), 0);
+			};
+			const auto* const sends = static_cast<const VoiceSends*>(a_sends);
+			if (!sends) {
+				if (a_gameEngine) {
+					set(g_master, kGameChannels);
+				}
+				return;
+			}
+			for (std::uint32_t i = 0; i < sends->count && sends->descriptors; ++i) {
+				auto* const voice = sends->descriptors[i].voice;
+				if (!voice) {
+					continue;
+				}
+				VoiceDetails details{};
+				reinterpret_cast<GetVoiceDetails_t>((*static_cast<void***>(voice))[kGetVoiceDetails])(voice, &details);
+				set(voice, details.channels);
+			}
+		}
+
 		HRESULT __stdcall CreateSourceVoiceThunk(void* a_engine, void** a_voice, const WAVEFORMATEX* a_format, std::uint32_t a_flags, float a_maxRatio, void* a_callback, const void* a_sends,
 			const EffectChain* a_chain)
 		{
-			const bool mono = a_format && a_format->nChannels == 1;
-			const bool chainMono = !a_chain || !a_chain->count || !a_chain->descriptors || a_chain->descriptors[a_chain->count - 1].outputChannels == 1;
-			if (!g_active.load() || !mono || !chainMono) {
+			const std::uint32_t channels = a_format ? a_format->nChannels : 0;
+			const bool          chainSame = !a_chain || !a_chain->count || !a_chain->descriptors || a_chain->descriptors[a_chain->count - 1].outputChannels == channels;
+			if (!g_active.load() || (channels != 1 && (channels != 2 || a_engine != g_engine)) || !chainSame) {
 				return g_createSourceVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
 			}
-			auto* const effect = Binaural::Create();
+			const auto& layout = channels == 1 ? Binaural::kMono : Binaural::kStereo;
+			auto* const effect = Binaural::Create(layout);
 			if (!effect) {
 				return g_createSourceVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
 			}
@@ -359,7 +418,7 @@ namespace Hrtf
 			if (a_chain && a_chain->count && a_chain->descriptors) {
 				descriptors.assign(a_chain->descriptors, a_chain->descriptors + a_chain->count);
 			}
-			descriptors.push_back({ Binaural::AsUnknown(effect), TRUE, kOut });
+			descriptors.push_back({ Binaural::AsUnknown(effect), TRUE, layout.out });
 			const EffectChain chain{ static_cast<std::uint32_t>(descriptors.size()), descriptors.data() };
 			auto              result = g_createSourceVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, &chain);
 			if (FAILED(result) || !a_voice || !*a_voice) {
@@ -369,6 +428,7 @@ namespace Hrtf
 				}
 				return g_createSourceVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
 			}
+			SetOutputMatrix_t setOutputMatrix{ nullptr };
 			{
 				std::scoped_lock guard(g_lock);
 				if (!ClassOf(*a_voice)) {
@@ -378,7 +438,9 @@ namespace Hrtf
 					logger::info("Source voice class {} hooked", g_classes.size());
 				}
 				g_voices[*a_voice] = effect;
+				setOutputMatrix = ClassOf(*a_voice)->setOutputMatrix;
 			}
+			KeepDefaultLevels(*a_voice, setOutputMatrix, a_sends, a_engine == g_engine, layout);
 			g_voicesMade.fetch_add(1, std::memory_order_relaxed);
 			return result;
 		}
@@ -405,7 +467,7 @@ namespace Hrtf
 			g_deviceChannels.store(channels);
 			g_deviceRate.store(rate);
 			g_state.store(on ? State::kReady : State::kWrongDevice);
-			logger::info("Game mix {} channels, device {} channels {} Hz: {}", a_channels, channels, rate, on ? "binaural on for mono 3D sounds" : "nothing changed (not a stereo device)");
+			logger::info("Game mix {} channels, device {} channels {} Hz: {}", a_channels, channels, rate, on ? "binaural on for 3D sounds" : "nothing changed (not a stereo device)");
 			return result;
 		}
 

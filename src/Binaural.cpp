@@ -29,7 +29,6 @@ namespace Binaural
 		static_assert(sizeof(LockBuffer) == 12 && sizeof(ProcessBuffer) == 16);
 		constexpr std::uint32_t kSilent = 0, kValid = 1;
 		constexpr std::uint32_t kFlags = 0x2 | 0x4 | 0x8;
-		constexpr std::uint32_t kOut = 3;
 		constexpr GUID          kIXAPO{ 0xA90BC001, 0xE897, 0xE897, { 0x55, 0xE4, 0x9E, 0x47, 0x00, 0x00, 0x00, 0x00 } };
 		constexpr GUID          kClsid{ 0x3f8c2d61, 0x4b7a, 0x4e19, { 0x8d, 0x52, 0x71, 0xa9, 0x0e, 0x3b, 0xc4, 0x27 } };
 
@@ -195,6 +194,8 @@ namespace Binaural
 	class Effect final
 	{
 	public:
+		explicit Effect(const Layout& a_layout) :
+			layout(a_layout) {}
 		virtual HRESULT __stdcall QueryInterface(REFIID a_iid, void** a_out)
 		{
 			if (!a_out) {
@@ -210,6 +211,7 @@ namespace Binaural
 		}
 		virtual ULONG __stdcall AddRef() { return ++refs; }
 		std::uint32_t fileRate{ 0 };
+		const Layout  layout;
 		virtual ULONG __stdcall Release()
 		{
 			const auto left = --refs;
@@ -265,7 +267,7 @@ namespace Binaural
 			const WAVEFORMATEX* in = a_inCount && a_in ? a_in->format : nullptr;
 			const WAVEFORMATEX* out = a_outCount && a_out ? a_out->format : nullptr;
 			working = false;
-			if (in && out && in->nChannels == 1 && out->nChannels == kOut && in->wBitsPerSample == 32 && out->wBitsPerSample == 32 && in->nSamplesPerSec > 0 &&
+			if (in && out && in->nChannels == layout.in && out->nChannels == layout.out && in->wBitsPerSample == 32 && out->wBitsPerSample == 32 && in->nSamplesPerSec > 0 &&
 				in->nSamplesPerSec == out->nSamplesPerSec && a_in->maxFrames > 0) {
 				const auto rate = in->nSamplesPerSec;
 				frames = a_in->maxFrames;
@@ -300,6 +302,7 @@ namespace Binaural
 					left.assign(frames, 0.0f);
 					right.assign(frames, 0.0f);
 					distant.assign(frames, 0.0f);
+					mixed.assign(frames, 0.0f);
 					working = effect != nullptr;
 				}
 			}
@@ -345,9 +348,11 @@ namespace Binaural
 					return;
 				}
 				for (std::uint32_t i = 0; i < n; ++i) {
-					dst[i * kOut + 0] = 0.0f;
-					dst[i * kOut + 1] = 0.0f;
-					dst[i * kOut + 2] = src[i];
+					dst[i * layout.out + layout.left] = 0.0f;
+					dst[i * layout.out + layout.right] = 0.0f;
+					for (std::uint32_t c = 0; c < layout.in; ++c) {
+						dst[i * layout.out + layout.plain + c] = src[i * layout.in + c];
+					}
 				}
 				a_out->flags = kValid;
 				g_passFrames.fetch_add(n, std::memory_order_relaxed);
@@ -362,7 +367,13 @@ namespace Binaural
 			if (silentIn) {
 				zero.assign(n, 0.0f);
 			}
-			float*         inData[1]{ silentIn ? zero.data() : const_cast<float*>(src) };
+			float* inData[1]{ silentIn ? zero.data() : const_cast<float*>(src) };
+			if (!silentIn && layout.in == 2) {
+				for (std::uint32_t i = 0; i < n; ++i) {
+					mixed[i] = src[i * 2] + src[i * 2 + 1];
+				}
+				inData[0] = mixed.data();
+			}
 			float*         outData[2]{ left.data(), right.data() };
 			IPLAudioBuffer inBuf{ 1, static_cast<IPLint32>(n), inData };
 			IPLAudioBuffer outBuf{ 2, static_cast<IPLint32>(n), outData };
@@ -391,9 +402,11 @@ namespace Binaural
 			tail = iplBinauralEffectApply(effect, &params, &inBuf, &outBuf) == IPL_AUDIOEFFECTSTATE_TAILREMAINING;
 			current->users.fetch_sub(1);
 			for (std::uint32_t i = 0; i < n; ++i) {
-				dst[i * kOut + 0] = left[i];
-				dst[i * kOut + 1] = right[i];
-				dst[i * kOut + 2] = silentIn ? 0.0f : src[i];
+				dst[i * layout.out + layout.left] = left[i];
+				dst[i * layout.out + layout.right] = right[i];
+				for (std::uint32_t c = 0; c < layout.in; ++c) {
+					dst[i * layout.out + layout.plain + c] = silentIn ? 0.0f : src[i * layout.in + c];
+				}
 			}
 			wasOn = true;
 			a_out->flags = kValid;
@@ -431,7 +444,7 @@ namespace Binaural
 		std::uint32_t      directRate{ 0 }, directFrames{ 0 };
 		IPLDirectEffect    direct{ nullptr };
 		Hrtf*              current{ nullptr };
-		std::vector<float> left, right, zero, distant;
+		std::vector<float> left, right, zero, distant, mixed;
 		Direction          slots[2]{ { 0.0f, 0.0f, -1.0f, false }, { 0.0f, 0.0f, -1.0f, false } };
 		std::atomic<int>   slot{ 0 };
 	};
@@ -455,7 +468,8 @@ namespace Binaural
 		return true;
 	}
 
-	Effect*     Create() { return g_context ? new Effect() : nullptr; }
+	Effect*     Create(const Layout& a_layout) { return g_context ? new Effect(a_layout) : nullptr; }
+	const Layout& LayoutOf(const Effect* a_effect) { return a_effect->layout; }
 	void SetFileRate(Effect* a_effect, std::uint32_t a_rate)
 	{
 		if (a_effect) {

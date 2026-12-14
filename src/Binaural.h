@@ -12,8 +12,16 @@ namespace Binaural
 		bool  on{ false };
 	};
 
+	struct Layout
+	{
+		std::uint32_t in, out, left, right, plain;
+	};
+	inline constexpr Layout kMono{ 1, 3, 0, 1, 2 };
+	inline constexpr Layout kStereo{ 2, 4, 2, 3, 0 };
+
 	class Effect;
-	Effect*     Create();
+	Effect*     Create(const Layout& a_layout);
+	const Layout& LayoutOf(const Effect* a_effect);
 	void        SetFileRate(Effect* a_effect, std::uint32_t a_rate);
 	std::string TakeRates();
 	::IUnknown* AsUnknown(Effect* a_effect);
