@@ -3,6 +3,13 @@
 All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.8] - 2026-12-14
+
+### Fixed
+- If the game sends an invalid position or direction (NaN or infinite) for a 3D sound, that sound now keeps its last good
+  direction. Before, one such sound could cut all game sound while it lasted, with a loud pop at the start and end. This
+  was found in testing outside the game; it is not known to happen in normal play.
+
 ## [1.0.7] - 2026-12-14
 
 ### Added
@@ -103,7 +110,8 @@ First public release.
 - INI settings `bEnabled` and `bLog` (a summary every 10 seconds: binaural audio time, sounds processed, CPU use).
 - Skyrim SE and AE (up to 1.7.104) and Skyrim VR builds.
 
-[1.0.7]: https://github.com/Draugrath/BinauralX/compare/207abb0...main
+[1.0.8]: https://github.com/Draugrath/BinauralX/compare/7e3dd1b...main
+[1.0.7]: https://github.com/Draugrath/BinauralX/compare/207abb0...7e3dd1b
 [1.0.6]: https://github.com/Draugrath/BinauralX/compare/56c6571...207abb0
 [1.0.5]: https://github.com/Draugrath/BinauralX/compare/ccf54e1...56c6571
 [1.0.4]: https://github.com/Draugrath/BinauralX/compare/1149454...ccf54e1

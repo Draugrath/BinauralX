@@ -420,8 +420,10 @@ namespace Binaural
 
 		void Set(bool a_on, float a_x, float a_y, float a_z, const Distance& a_distance)
 		{
-			const int next = 1 - slot.load(std::memory_order_relaxed);
-			slots[next] = { a_x, a_y, a_z, a_on, a_distance };
+			const int  last = slot.load(std::memory_order_relaxed);
+			const int  next = 1 - last;
+			const bool valid = a_x * a_x + a_y * a_y + a_z * a_z > 0.5f && std::isfinite(a_distance.gain);
+			slots[next] = valid ? Direction{ a_x, a_y, a_z, a_on, a_distance } : Direction{ slots[last].x, slots[last].y, slots[last].z, a_on, slots[last].distance };
 			slot.store(next, std::memory_order_release);
 		}
 
