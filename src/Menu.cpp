@@ -29,9 +29,8 @@ namespace Menu
 					Line("BinauralX is turned off below. Sounds play as in the original game.");
 				}
 				break;
-			case Hrtf::State::kWrongDevice:
-				Line(std::format("Windows reports {} channels for your audio device; BinauralX needs 2. Set your headphones to Stereo in Windows, turn off virtual surround, and restart the game.",
-					a_status.deviceChannels));
+			case Hrtf::State::kWrongMix:
+				Line(std::format("The game mixes its sound in {} channels; BinauralX needs 6.", a_status.gameChannels));
 				break;
 			case Hrtf::State::kWaiting:
 				Line("The game has not started its audio yet.");
@@ -42,6 +41,9 @@ namespace Menu
 			}
 			if (a_status.deviceChannels) {
 				Line(std::format("Audio device: {} channels, {} Hz", a_status.deviceChannels, a_status.deviceRate));
+			}
+			if (on && a_status.deviceChannels > 2) {
+				Line("BinauralX plays the game in stereo. If Windows or your headset's software adds virtual surround, turn it off, or the 3D effect is applied twice.");
 			}
 		}
 

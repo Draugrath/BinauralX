@@ -9,7 +9,7 @@ namespace Hrtf
 		kNotInstalled,
 		kFailed,
 		kWaiting,
-		kWrongDevice,
+		kWrongMix,
 		kReady
 	};
 	struct Status

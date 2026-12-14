@@ -31,6 +31,9 @@ namespace Binaural
 		constexpr std::uint32_t kFlags = 0x2 | 0x4 | 0x8;
 		constexpr GUID          kIXAPO{ 0xA90BC001, 0xE897, 0xE897, { 0x55, 0xE4, 0x9E, 0x47, 0x00, 0x00, 0x00, 0x00 } };
 		constexpr GUID          kClsid{ 0x3f8c2d61, 0x4b7a, 0x4e19, { 0x8d, 0x52, 0x71, 0xa9, 0x0e, 0x3b, 0xc4, 0x27 } };
+		constexpr GUID          kFoldClsid{ 0x3f8c2d63, 0x4b7a, 0x4e19, { 0x8d, 0x52, 0x71, 0xa9, 0x0e, 0x3b, 0xc4, 0x27 } };
+		constexpr std::uint32_t kMixChannels = 6;
+		constexpr float         kFoldFront = 81.0f / 275.0f, kFoldCentre = 229.0f / 1100.0f, kFoldLfe = 1.0f / 11.0f, kFoldRearSame = 277.0f / 1100.0f, kFoldRearOther = 17.0f / 110.0f;
 
 		IPLContext            g_context{ nullptr };
 		std::filesystem::path g_folder;
@@ -449,6 +452,119 @@ namespace Binaural
 		std::atomic<int>   slot{ 0 };
 	};
 
+	class Fold final
+	{
+	public:
+		explicit Fold(float a_level) :
+			level(a_level) {}
+		virtual HRESULT __stdcall QueryInterface(REFIID a_iid, void** a_out)
+		{
+			if (!a_out) {
+				return E_POINTER;
+			}
+			if (std::memcmp(&a_iid, &__uuidof(::IUnknown), sizeof(GUID)) == 0 || std::memcmp(&a_iid, &kIXAPO, sizeof(GUID)) == 0) {
+				*a_out = this;
+				AddRef();
+				return S_OK;
+			}
+			*a_out = nullptr;
+			return E_NOINTERFACE;
+		}
+		virtual ULONG __stdcall AddRef() { return ++refs; }
+		virtual ULONG __stdcall Release()
+		{
+			const auto left = --refs;
+			if (left == 0) {
+				delete this;
+			}
+			return left;
+		}
+		virtual HRESULT __stdcall GetRegistrationProperties(Registration** a_out)
+		{
+			if (!a_out) {
+				return E_POINTER;
+			}
+			auto* r = static_cast<Registration*>(CoTaskMemAlloc(sizeof(Registration)));
+			if (!r) {
+				return E_OUTOFMEMORY;
+			}
+			*r = Registration{};
+			r->clsid = kFoldClsid;
+			wcscpy_s(r->name, L"BinauralX stereo fold");
+			r->major = 1;
+			r->flags = kFlags | 0x1 | 0x10;
+			r->minIn = r->maxIn = r->minOut = r->maxOut = 1;
+			*a_out = r;
+			return S_OK;
+		}
+		virtual HRESULT __stdcall IsInputFormatSupported(const WAVEFORMATEX*, const WAVEFORMATEX* a_requested, WAVEFORMATEX** a_supported)
+		{
+			if (a_supported) {
+				*a_supported = nullptr;
+			}
+			return a_requested ? S_OK : E_POINTER;
+		}
+		virtual HRESULT __stdcall IsOutputFormatSupported(const WAVEFORMATEX*, const WAVEFORMATEX* a_requested, WAVEFORMATEX** a_supported)
+		{
+			if (a_supported) {
+				*a_supported = nullptr;
+			}
+			return a_requested ? S_OK : E_POINTER;
+		}
+		virtual HRESULT __stdcall Initialize(const void*, std::uint32_t) { return S_OK; }
+		virtual void __stdcall Reset() {}
+		virtual HRESULT __stdcall LockForProcess(std::uint32_t a_inCount, const LockBuffer* a_in, std::uint32_t, const LockBuffer*)
+		{
+			const WAVEFORMATEX* in = a_inCount && a_in ? a_in->format : nullptr;
+			channels = in ? in->nChannels : 0;
+			working = channels == kMixChannels && in->wBitsPerSample == 32;
+			logger::info("Stereo fold: {} ch, {} bit: {}", channels, in ? in->wBitsPerSample : 0, working ? "ready" : "passed through");
+			return S_OK;
+		}
+		virtual void __stdcall UnlockForProcess() {}
+		virtual void __stdcall Process(std::uint32_t a_inCount, const ProcessBuffer* a_in, std::uint32_t a_outCount, ProcessBuffer* a_out, BOOL a_enabled)
+		{
+			const Timer timer;
+			if (!a_inCount || !a_in || !a_outCount || !a_out) {
+				return;
+			}
+			const std::uint32_t n = a_in->frames;
+			const auto* const   src = static_cast<const float*>(a_in->buffer);
+			auto* const         dst = static_cast<float*>(a_out->buffer);
+			a_out->frames = n;
+			a_out->flags = a_in->flags;
+			if (a_in->flags == kSilent || !src || !dst) {
+				return;
+			}
+			if (!working || !a_enabled || !Settings::GetSingleton().enabled.load(std::memory_order_relaxed)) {
+				if (dst != src) {
+					std::memcpy(dst, src, sizeof(float) * n * channels);
+				}
+				return;
+			}
+			for (std::uint32_t i = 0; i < n; ++i) {
+				const float* const s = src + i * kMixChannels;
+				float* const       d = dst + i * kMixChannels;
+				const float        both = kFoldCentre * s[2] + kFoldLfe * s[3];
+				const float        l = kFoldFront * s[0] + both + kFoldRearSame * s[4] + kFoldRearOther * s[5];
+				const float        r = kFoldFront * s[1] + both + kFoldRearSame * s[5] + kFoldRearOther * s[4];
+				d[0] = l * level;
+				d[1] = r * level;
+				d[2] = d[3] = d[4] = d[5] = 0.0f;
+			}
+		}
+		virtual std::uint32_t __stdcall CalcInputFrames(std::uint32_t a_frames) { return a_frames; }
+		virtual std::uint32_t __stdcall CalcOutputFrames(std::uint32_t a_frames) { return a_frames; }
+
+	private:
+		~Fold() = default;
+
+		std::atomic<ULONG> refs{ 1 };
+		bool               working{ false };
+		std::uint32_t      channels{ 0 };
+		const float        level;
+	};
+
 	bool Initialize(const std::filesystem::path& a_phonon)
 	{
 		if (!LoadLibraryExW(a_phonon.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)) {
@@ -500,6 +616,12 @@ namespace Binaural
 		if (a_effect) {
 			a_effect->Release();
 		}
+	}
+
+	::IUnknown* CreateFold(std::uint32_t a_deviceChannels)
+	{
+		constexpr std::array<float, 6> kFrontShare{ 1.0f, 1.0f, 1.0f, 0.3240f, 0.5581f, 0.9615f };
+		return reinterpret_cast<::IUnknown*>(new Fold(a_deviceChannels < kFrontShare.size() ? 1.0f / kFrontShare[a_deviceChannels] : 1.0f));
 	}
 
 	Counters TakeCounters()

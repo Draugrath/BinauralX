@@ -3,6 +3,14 @@
 All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.7] - 2026-12-14
+
+### Added
+- Works on audio devices set to 5.1 or 7.1. Before, BinauralX turned itself off on anything but stereo. On these devices
+  the whole game is mixed down to the front left and front right channels, as on a stereo device, and the other channels
+  are silent. With BinauralX turned off, the game plays in surround as before.
+- The menu reminds you to turn off virtual surround when the audio device has more than 2 channels.
+
 ## [1.0.6] - 2026-12-14
 
 ### Added
@@ -95,7 +103,8 @@ First public release.
 - INI settings `bEnabled` and `bLog` (a summary every 10 seconds: binaural audio time, sounds processed, CPU use).
 - Skyrim SE and AE (up to 1.7.104) and Skyrim VR builds.
 
-[1.0.6]: https://github.com/Draugrath/BinauralX/compare/56c6571...main
+[1.0.7]: https://github.com/Draugrath/BinauralX/compare/207abb0...main
+[1.0.6]: https://github.com/Draugrath/BinauralX/compare/56c6571...207abb0
 [1.0.5]: https://github.com/Draugrath/BinauralX/compare/ccf54e1...56c6571
 [1.0.4]: https://github.com/Draugrath/BinauralX/compare/1149454...ccf54e1
 [1.0.3]: https://github.com/Draugrath/BinauralX/compare/42dc8be...1149454

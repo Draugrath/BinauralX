@@ -27,6 +27,7 @@ namespace Binaural
 	::IUnknown* AsUnknown(Effect* a_effect);
 	void        SetDirection(Effect* a_effect, bool a_on, float a_x, float a_y, float a_z, const Distance& a_distance = {});
 	void        Release(Effect* a_effect);
+	::IUnknown* CreateFold(std::uint32_t a_deviceChannels);
 
 	struct Counters
 	{

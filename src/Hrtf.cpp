@@ -475,18 +475,36 @@ namespace Hrtf
 				std::memcpy(&channels, details.data() + 1028 + 2, sizeof(channels));
 				std::memcpy(&rate, details.data() + 1028 + 4, sizeof(rate));
 			}
-			const auto result = g_createMasteringVoice(a_engine, a_voice, a_channels, a_rate, a_flags, a_device, a_chain);
+			const bool on = a_channels == kGameChannels;
+			HRESULT    result = E_FAIL;
+			if (on && channels > 2) {
+				const auto* const             chain = static_cast<const EffectChain*>(a_chain);
+				std::vector<EffectDescriptor> descriptors;
+				if (chain && chain->count && chain->descriptors) {
+					descriptors.assign(chain->descriptors, chain->descriptors + chain->count);
+				}
+				auto* const fold = Binaural::CreateFold(channels);
+				descriptors.push_back({ fold, TRUE, kGameChannels });
+				const EffectChain withFold{ static_cast<std::uint32_t>(descriptors.size()), descriptors.data() };
+				result = g_createMasteringVoice(a_engine, a_voice, a_channels, a_rate, a_flags, a_device, &withFold);
+				fold->Release();
+				if (FAILED(result)) {
+					logger::error("Output with the stereo fold failed (0x{:X}); made without it", static_cast<std::uint32_t>(result));
+				}
+			}
+			if (FAILED(result)) {
+				result = g_createMasteringVoice(a_engine, a_voice, a_channels, a_rate, a_flags, a_device, a_chain);
+			}
 			if (FAILED(result) || !a_voice || !*a_voice) {
 				return result;
 			}
 			g_master = *a_voice;
-			const bool on = SUCCEEDED(hr) && channels == 2 && a_channels == kGameChannels;
 			g_active.store(on);
 			g_gameChannels.store(a_channels);
 			g_deviceChannels.store(channels);
 			g_deviceRate.store(rate);
-			g_state.store(on ? State::kReady : State::kWrongDevice);
-			logger::info("Game mix {} channels, device {} channels {} Hz: {}", a_channels, channels, rate, on ? "binaural on for 3D sounds" : "nothing changed (not a stereo device)");
+			g_state.store(on ? State::kReady : State::kWrongMix);
+			logger::info("Game mix {} channels, device {} channels {} Hz: {}", a_channels, channels, rate, on ? "binaural on for 3D sounds" : "nothing changed (not a 6 channel game mix)");
 			return result;
 		}
 
