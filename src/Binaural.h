@@ -36,6 +36,20 @@ namespace Binaural
 	};
 	Counters TakeCounters();
 
+	struct Mix
+	{
+		float         peakLeft{ 0.0f }, peakRight{ 0.0f }, averageLeft{ 0.0f }, averageRight{ 0.0f };
+		std::uint32_t positioned{ 0 }, plain{ 0 };
+	};
+	Mix TakeMix();
+
+	struct Level
+	{
+		float         peak{ 0.0f };
+		std::uint32_t broken{ 0 };
+	};
+	Level TakeLevel(Effect* a_effect);
+
 	struct Problems
 	{
 		std::uint64_t brokenInput{ 0 }, brokenHrtf{ 0 }, brokenOutput{ 0 }, loudSamples{ 0 }, slowPasses{ 0 };

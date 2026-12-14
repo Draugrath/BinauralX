@@ -14,6 +14,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   - sound that is too loud or broken, and where it started,
   - sound processing that is too slow (dropouts),
   - another `x3daudio1_7.dll` in the game folder, for example from another HRTF mod.
+- The warnings about loud or broken sound also list up to three sounds that are the likely cause: type (for example voice
+  or footsteps), file code, distance, volume and level. The file code and type are only known for 3D sounds.
+- With `bLog` on, the summary shows the loudest and average level of the left and right side, and how many 3D and 2D
+  sounds played at once.
 - The log shows the name of the audio device, and other mods that change the same sound functions.
 - New menu button "Record 30 s": saves the next 30 seconds of the game's whole sound as a stereo WAV file (about 12 MB) in
   the folder of `BinauralX.log`. If a problem is not in the file, it comes from something after the game, like Windows or

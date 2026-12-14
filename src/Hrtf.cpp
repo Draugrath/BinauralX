@@ -66,6 +66,7 @@ namespace Hrtf
 		using GetDeviceDetails_t = HRESULT(__stdcall*)(void*, std::uint32_t, void*);
 		using GetPerformanceData_t = void(__stdcall*)(void*, PerformanceData*);
 		using GetVoiceDetails_t = void(__stdcall*)(void*, VoiceDetails*);
+		using SetVolume_t = HRESULT(__stdcall*)(void*, float, std::uint32_t);
 		using SetOutputMatrix_t = HRESULT(__stdcall*)(void*, void*, std::uint32_t, std::uint32_t, const float*, std::uint32_t);
 		using DestroyVoice_t = void(__stdcall*)(void*);
 
@@ -76,6 +77,7 @@ namespace Hrtf
 		constexpr std::size_t   kCreateSourceVoice = 8;
 		constexpr std::size_t   kCreateMasteringVoice = 10;
 		constexpr std::size_t   kGetPerformanceData = 14;
+		constexpr std::size_t   kSetVolume = 12;
 		constexpr std::size_t   kSetOutputMatrix = 16;
 		constexpr std::size_t   kDestroyVoice = 18;
 		constexpr double        kFront = 81.0 / 275.0, kCentre = 229.0 / 1100.0, kRearSame = 277.0 / 1100.0, kRearOther = 17.0 / 110.0;
@@ -85,6 +87,9 @@ namespace Hrtf
 		constexpr std::uint32_t kFadeSteps = 10;
 		constexpr std::size_t   kGameSoundVoice = 0x128;
 		constexpr std::size_t   kGameSoundDsp = 0x130;
+		constexpr std::size_t   kSuspects = 3;
+		constexpr float         kAudible = 0.001f;
+		constexpr float         kMetresPerUnit = 0.01428f;
 		constexpr std::uint32_t kVoiceCategory = 0x000876BB, kVoiceGeneralCategory = 0x000876BD;
 
 		constexpr GUID kXAudio2{ 0x5a508685, 0xa254, 0x4fba, { 0x9b, 0x82, 0x9a, 0x24, 0xb0, 0x03, 0x06, 0xaf } };
@@ -108,10 +113,32 @@ namespace Hrtf
 			void**            vtable;
 			SetOutputMatrix_t setOutputMatrix;
 			DestroyVoice_t    destroyVoice;
+			SetVolume_t       setVolume;
 		};
 		std::mutex                                          g_lock;
 		std::vector<VoiceClass>                             g_classes;
-		std::unordered_map<void*, Binaural::Effect*>        g_voices;
+
+		struct Sound
+		{
+			RE::BSResource::ID file{};
+			std::string_view   type;
+			std::uint32_t      category{ 0 };
+			float              metres{ 0.0f }, volume{ 1.0f }, share{ static_cast<float>(kFront) };
+			bool               known{ false }, positioned{ false }, badVolume{ false };
+		};
+		struct Voice
+		{
+			Binaural::Effect* effect;
+			Sound             sound;
+		};
+		struct Suspect
+		{
+			Sound       sound;
+			float       level;
+			const void* effect;
+		};
+		std::unordered_map<void*, Voice> g_voices;
+		std::vector<Suspect>             g_loudest, g_broken;
 
 		struct Pending
 		{
@@ -119,6 +146,7 @@ namespace Hrtf
 			float              x, y, z;
 			Binaural::Distance distance;
 			const void*        voice;
+			Sound              sound;
 		};
 		thread_local Pending t_pending{};
 
@@ -231,8 +259,65 @@ namespace Hrtf
 
 		void FindOtherMods();
 
+		std::string Describe(const Suspect& a_suspect)
+		{
+			const auto& sound = a_suspect.sound;
+			std::string text = sound.positioned ? "3D sound" : Settings::GetSingleton().enabled ? "2D sound" : "Sound";
+			if (sound.known) {
+				std::string extension;
+				for (const char letter : sound.file.ext) {
+					if ((letter >= '0' && letter <= '9') || (letter >= 'a' && letter <= 'z')) {
+						extension += letter;
+					}
+				}
+				text += std::format(" \"{}\" (file {:08X}.{}, folder {:08X}, category {:08X}), {:.1f} m away", sound.type, sound.file.file, extension, sound.file.dir, sound.category, sound.metres);
+			}
+			text += std::format(", volume {:.2f}", sound.volume);
+			return a_suspect.level > 0.0f ? text + std::format(", {:.1f} dB", 20.0f * std::log10(a_suspect.level)) : text;
+		}
+
+		std::string Describe(const std::vector<Suspect>& a_suspects)
+		{
+			std::string text;
+			for (const auto& suspect : a_suspects) {
+				text += std::format("{}{}", text.empty() ? "" : "; ", Describe(suspect));
+			}
+			return text;
+		}
+
+		bool SameFile(const Sound& a_left, const Sound& a_right)
+		{
+			return a_left.known == a_right.known && a_left.positioned == a_right.positioned && std::memcmp(&a_left.file, &a_right.file, sizeof(a_left.file)) == 0;
+		}
+
+		void Judge(Voice& a_voice)
+		{
+			const auto level = Binaural::TakeLevel(a_voice.effect);
+			const auto isSame = [&](const Suspect& a_suspect) { return SameFile(a_suspect.sound, a_voice.sound); };
+			if ((level.broken || a_voice.sound.badVolume) && g_broken.size() < kSuspects && std::ranges::none_of(g_broken, isSame)) {
+				g_broken.push_back({ a_voice.sound, 0.0f, a_voice.effect });
+			}
+			a_voice.sound.badVolume = false;
+			const float loud = level.peak * a_voice.sound.share * a_voice.sound.volume;
+			if (!(loud > kAudible) || !std::isfinite(loud)) {
+				return;
+			}
+			if (const auto it = std::ranges::find_if(g_loudest, [&](const Suspect& a_suspect) { return a_suspect.effect == a_voice.effect && isSame(a_suspect); }); it != g_loudest.end()) {
+				if (loud > it->level) {
+					*it = { a_voice.sound, loud, a_voice.effect };
+				}
+			} else {
+				g_loudest.push_back({ a_voice.sound, loud, a_voice.effect });
+			}
+			std::ranges::sort(g_loudest, std::ranges::greater{}, &Suspect::level);
+			if (g_loudest.size() > kSuspects) {
+				g_loudest.pop_back();
+			}
+		}
+
 		struct Found
 		{
+			std::vector<Suspect> loudest, broken;
 			std::uint64_t      listener{ 0 }, sound{ 0 }, volume{ 0 }, dropouts{ 0 };
 			Binaural::Problems audio{};
 
@@ -254,6 +339,22 @@ namespace Hrtf
 			static std::uint32_t glitches = 0;
 			std::scoped_lock     guard(lock);
 			const auto audio = Binaural::TakeProblems();
+			{
+				std::scoped_lock voices(g_lock);
+				for (auto& [voice, entry] : g_voices) {
+					Judge(entry);
+				}
+				if (audio.loudSamples && audio.peak > found.audio.peak) {
+					found.loudest = g_loudest;
+				}
+				for (const auto& suspect : g_broken) {
+					if (found.broken.size() < kSuspects && std::ranges::none_of(found.broken, [&](const Suspect& a_known) { return SameFile(a_known.sound, suspect.sound); })) {
+						found.broken.push_back(suspect);
+					}
+				}
+				g_loudest.clear();
+				g_broken.clear();
+			}
 			found.listener += g_badListener.exchange(0);
 			found.sound += g_badSound.exchange(0);
 			found.volume += g_badVolume.exchange(0);
@@ -281,10 +382,16 @@ namespace Hrtf
 			if (found.Broken()) {
 				logger::warn("Broken sound: invalid volumes from the game {}, broken blocks in the game's sounds {}, broken blocks after the HRTF {}, broken samples in the output {}", found.volume, found.audio.brokenInput,
 					found.audio.brokenHrtf, found.audio.brokenOutput);
+				if (!found.broken.empty()) {
+					logger::warn("Broken sounds: {}", Describe(found.broken));
+				}
 			}
 			if (found.audio.loudSamples) {
 				logger::warn("Sound too loud: up to {:.1f} dB over the limit, {} samples (HRTF {}, HRTF volume {:.2f})", 20.0f * std::log10(found.audio.peak), found.audio.loudSamples,
 					Settings::GetSingleton().enabled ? "on" : "off", Settings::GetSingleton().hrtfVolume.load());
+				if (!found.loudest.empty()) {
+					logger::warn("Loudest sounds at that time: {}", Describe(found.loudest));
+				}
 			}
 			if (found.Slow()) {
 				logger::warn("Sound processing too slow: {} dropouts, BinauralX needed up to {:.2f} ms of the {:.1f} ms available, {} times more than half", found.dropouts, found.audio.slowestMs, found.audio.passMs,
@@ -329,6 +436,10 @@ namespace Hrtf
 						 "{:.1f} s binaural audio, {:.1f} s passed through; effect locks {} ({} not binaural); effect time {:.1f} ms ({:.3f} % of one core)",
 				g_calcs.exchange(0), g_binauralSets.exchange(0), g_plainSets.exchange(0), g_otherSounds.exchange(0), g_otherSets.exchange(0), g_nullDest.exchange(0), live, g_voicesMade.load(), g_voicesFailed.load(),
 				c.binauralFrames / 48000.0, c.passFrames / 48000.0, c.locks, c.badLocks, c.effectMs, c.effectMs / 100.0);
+			const auto mix = Binaural::TakeMix();
+			const auto decibels = [](float a_level) { return 20.0f * std::log10((std::max)(a_level, 1e-6f)); };
+			logger::info("Mix: loudest left {:.1f} dB, right {:.1f} dB; average left {:.1f} dB, right {:.1f} dB; at most {} 3D and {} 2D sounds at once", decibels(mix.peakLeft), decibels(mix.peakRight), decibels(mix.averageLeft),
+				decibels(mix.averageRight), mix.positioned, mix.plain);
 			logger::info("Sample rates of new effects (sound file -> effect): {}", Binaural::TakeRates());
 		}
 
@@ -388,10 +499,65 @@ namespace Hrtf
 			return ClassName(sound) == ".?AVBSXAudio2GameSound@@" ? sound : nullptr;
 		}
 
-		const void* VoiceOf(const DSPSettings* a_dsp)
+		std::string_view Readable(std::string_view a_name)
 		{
-			const auto* const sound = GameSound(a_dsp);
-			return sound ? *reinterpret_cast<const void* const*>(sound + kGameSoundVoice) : nullptr;
+			constexpr std::array<std::pair<std::string_view, std::string_view>, 7> kNames{ { { "VOC", "Voice" }, { "FST", "Footsteps" }, { "SFX", "Effects" }, { "AMB", "Ambience" }, { "MAG", "Magic" }, { "MUS", "Music" }, { "UI", "Menu" } } };
+			constexpr std::string_view                                             kPrefix = "AudioCategory";
+			if (!a_name.starts_with(kPrefix)) {
+				return a_name;
+			}
+			a_name.remove_prefix(kPrefix.size());
+			for (const auto& [code, name] : kNames) {
+				if (a_name.starts_with(code)) {
+					return name;
+				}
+			}
+			return a_name;
+		}
+
+		void Classify(Sound& a_sound, const void* a_category)
+		{
+			a_sound.type = "unknown";
+			const auto name = a_category ? ClassName(a_category) : std::string_view{};
+			if (name.starts_with(".?AUNonDialogSubCategory@")) {
+				a_sound.type = "Voice";
+			}
+			if (name != ".?AVBGSSoundCategory@@") {
+				return;
+			}
+			const auto* form = static_cast<const RE::BGSSoundCategory*>(static_cast<const RE::BSISoundCategory*>(a_category));
+			a_sound.category = form->GetFormID();
+			for (; form; form = form->parentCategory) {
+				if (const auto* const text = form->GetFullName(); text && *text) {
+					a_sound.type = Readable(text);
+					return;
+				}
+			}
+		}
+
+		Sound SoundOf(const std::byte* a_sound, float a_units)
+		{
+			Sound sound;
+			sound.positioned = true;
+			sound.metres = a_units * kMetresPerUnit;
+			if (a_sound) {
+				sound.known = true;
+				sound.file = reinterpret_cast<const RE::BSGameSound*>(a_sound)->resourceID;
+				Classify(sound, reinterpret_cast<const RE::BSGameSound*>(a_sound)->category);
+			}
+			return sound;
+		}
+
+		void Remember(void* a_voice, Sound a_sound)
+		{
+			std::scoped_lock guard(g_lock);
+			const auto       it = g_voices.find(a_voice);
+			if (it == g_voices.end()) {
+				return;
+			}
+			Judge(it->second);
+			a_sound.volume = it->second.sound.volume;
+			it->second.sound = a_sound;
 		}
 
 		bool IsVoiceLine(const DSPSettings* a_dsp)
@@ -471,7 +637,9 @@ namespace Hrtf
 			float y = d.x * t.x + d.y * t.y + d.z * t.z;
 			float z = -(d.x * f.x + d.y * f.y + d.z * f.z);
 			Normalize(x, y, z);
-			t_pending = { true, x, y, z, DistanceFor(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), *a_emitter, a_dsp), VoiceOf(a_dsp) };
+			const float       units = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+			const auto* const sound = GameSound(a_dsp);
+			t_pending = { true, x, y, z, DistanceFor(units, *a_emitter, a_dsp), sound ? *reinterpret_cast<const void* const*>(sound + kGameSoundVoice) : nullptr, SoundOf(sound, units) };
 			g_calcs.fetch_add(1, std::memory_order_relaxed);
 		}
 
@@ -495,6 +663,8 @@ namespace Hrtf
 				return "CreateMasteringVoice";
 			case kSetOutputMatrix:
 				return "SetOutputMatrix";
+			case kSetVolume:
+				return "SetVolume";
 			default:
 				return "DestroyVoice";
 			}
@@ -524,6 +694,7 @@ namespace Hrtf
 			for (auto** const vtable : classes) {
 				NoteOwner(SlotName(kSetOutputMatrix), vtable[kSetOutputMatrix]);
 				NoteOwner(SlotName(kDestroyVoice), vtable[kDestroyVoice]);
+				NoteOwner(SlotName(kSetVolume), vtable[kSetVolume]);
 			}
 		}
 
@@ -549,7 +720,7 @@ namespace Hrtf
 				const auto*      c = ClassOf(a_voice);
 				original = c ? c->setOutputMatrix : nullptr;
 				if (const auto it = g_voices.find(a_voice); it != g_voices.end()) {
-					effect = it->second;
+					effect = it->second.effect;
 				}
 				otherSound = t_pending.valid && t_pending.voice != a_voice && g_voices.contains(const_cast<void*>(t_pending.voice));
 			}
@@ -578,9 +749,13 @@ namespace Hrtf
 					m[3 * layout.out + layout.plain + s] = a_matrix[3 * layout.in + s];
 				}
 				const double gain = std::sqrt(power / layout.in) * kBinauralLevel / kFront;
+				auto         sound = t_pending.sound;
+				sound.share = static_cast<float>(gain * kFront);
 				if (!std::isfinite(gain)) {
 					g_badVolume.fetch_add(1, std::memory_order_relaxed);
+					sound.badVolume = true;
 				}
+				Remember(a_voice, sound);
 				m[0 * layout.out + layout.left] = static_cast<float>(gain);
 				m[1 * layout.out + layout.right] = static_cast<float>(gain);
 				Binaural::SetDirection(effect, true, t_pending.x, t_pending.y, t_pending.z, t_pending.distance);
@@ -589,6 +764,15 @@ namespace Hrtf
 			} else {
 				if (master) {
 					Binaural::SetDirection(effect, false, 0.0f, 0.0f, -1.0f);
+					Sound  sound;
+					double left = 0.0, right = 0.0;
+					for (std::uint32_t s = 0; s < layout.in && a_dstCh == kGameChannels; ++s) {
+						const auto at = [&](std::uint32_t a_channel) { return static_cast<double>(a_matrix[a_channel * layout.in + s]); };
+						left += std::fabs(kFront * at(0) + kCentre * at(2) + kRearSame * at(4) + kRearOther * at(5));
+						right += std::fabs(kFront * at(1) + kCentre * at(2) + kRearSame * at(5) + kRearOther * at(4));
+					}
+					sound.share = static_cast<float>((std::max)(left, right));
+					Remember(a_voice, sound);
 					g_plainSets.fetch_add(1, std::memory_order_relaxed);
 				} else {
 					g_otherSets.fetch_add(1, std::memory_order_relaxed);
@@ -604,6 +788,21 @@ namespace Hrtf
 			return original(a_voice, a_dest, layout.out, a_dstCh, m.data(), a_op);
 		}
 
+		HRESULT __stdcall SetVolumeThunk(void* a_voice, float a_volume, std::uint32_t a_op)
+		{
+			SetVolume_t original{ nullptr };
+			{
+				std::scoped_lock guard(g_lock);
+				const auto*      c = ClassOf(a_voice);
+				original = c ? c->setVolume : nullptr;
+				if (const auto it = g_voices.find(a_voice); it != g_voices.end() && it->second.sound.volume != a_volume) {
+					Judge(it->second);
+					it->second.sound.volume = a_volume;
+				}
+			}
+			return original ? original(a_voice, a_volume, a_op) : E_FAIL;
+		}
+
 		void __stdcall DestroyVoiceThunk(void* a_voice)
 		{
 			DestroyVoice_t    original{ nullptr };
@@ -613,7 +812,8 @@ namespace Hrtf
 				const auto*      c = ClassOf(a_voice);
 				original = c ? c->destroyVoice : nullptr;
 				if (const auto it = g_voices.find(a_voice); it != g_voices.end()) {
-					effect = it->second;
+					Judge(it->second);
+					effect = it->second.effect;
 					g_voices.erase(it);
 				}
 			}
@@ -692,10 +892,10 @@ namespace Hrtf
 				if (!ClassOf(*a_voice)) {
 					auto** vtable = *static_cast<void***>(*a_voice);
 					g_classes.push_back({ vtable, PatchSlot<SetOutputMatrix_t>(vtable, kSetOutputMatrix, reinterpret_cast<void*>(SetOutputMatrixThunk)),
-						PatchSlot<DestroyVoice_t>(vtable, kDestroyVoice, reinterpret_cast<void*>(DestroyVoiceThunk)) });
+						PatchSlot<DestroyVoice_t>(vtable, kDestroyVoice, reinterpret_cast<void*>(DestroyVoiceThunk)), PatchSlot<SetVolume_t>(vtable, kSetVolume, reinterpret_cast<void*>(SetVolumeThunk)) });
 					logger::info("Source voice class {} hooked", g_classes.size());
 				}
-				g_voices[*a_voice] = effect;
+				g_voices[*a_voice] = { effect, {} };
 				setOutputMatrix = ClassOf(*a_voice)->setOutputMatrix;
 			}
 			KeepDefaultLevels(*a_voice, setOutputMatrix, a_sends, a_engine == g_engine, layout);

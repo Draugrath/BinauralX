@@ -62,6 +62,10 @@ namespace Binaural
 		std::atomic<std::uint64_t> g_binauralFrames{ 0 }, g_passFrames{ 0 }, g_locks{ 0 }, g_badLocks{ 0 }, g_ticks{ 0 }, g_passTicks{ 0 };
 		std::atomic<std::uint64_t> g_brokenInput{ 0 }, g_brokenHrtf{ 0 }, g_brokenOutput{ 0 }, g_loudSamples{ 0 }, g_slowPasses{ 0 };
 		std::atomic<float>         g_peak{ 0.0f }, g_slowestMs{ 0.0f }, g_passMs{ 0.0f };
+		std::atomic<float>         g_mixPeakLeft{ 0.0f }, g_mixPeakRight{ 0.0f };
+		std::atomic<double>        g_mixPowerLeft{ 0.0 }, g_mixPowerRight{ 0.0 };
+		std::atomic<std::uint64_t> g_mixFrames{ 0 };
+		std::atomic<std::uint32_t> g_positionedNow{ 0 }, g_plainNow{ 0 }, g_positionedMost{ 0 }, g_plainMost{ 0 };
 
 		double TicksPerSecond()
 		{
@@ -209,18 +213,20 @@ namespace Binaural
 		};
 	}
 
-	bool Finite(const float* a_data, std::size_t a_count)
+	float Peak(const float* a_data, std::size_t a_count)
 	{
-		std::uint32_t bad = 0;
+		std::int32_t top = 0;
 		for (std::size_t i = 0; i < a_count; ++i) {
-			bad |= (std::bit_cast<std::uint32_t>(a_data[i]) & 0x7F800000u) == 0x7F800000u ? 1u : 0u;
+			const auto bits = std::bit_cast<std::int32_t>(a_data[i]) & 0x7FFFFFFF;
+			top = bits > top ? bits : top;
 		}
-		return bad == 0;
+		return std::bit_cast<float>(top);
 	}
 
-	void Raise(std::atomic<float>& a_value, float a_new)
+	template <class T>
+	void Raise(std::atomic<T>& a_value, T a_new)
 	{
-		float now = a_value.load(std::memory_order_relaxed);
+		T now = a_value.load(std::memory_order_relaxed);
 		while (a_new > now && !a_value.compare_exchange_weak(now, a_new, std::memory_order_relaxed)) {
 		}
 	}
@@ -389,6 +395,13 @@ namespace Binaural
 					}
 				}
 				a_out->flags = kValid;
+				if (const float top = Peak(src, static_cast<std::size_t>(n) * layout.in); std::isfinite(top)) {
+					Raise(peak, top);
+				} else {
+					broken.fetch_add(1, std::memory_order_relaxed);
+					g_brokenInput.fetch_add(1, std::memory_order_relaxed);
+				}
+				g_plainNow.fetch_add(1, std::memory_order_relaxed);
 				g_passFrames.fetch_add(n, std::memory_order_relaxed);
 				return;
 			}
@@ -401,7 +414,8 @@ namespace Binaural
 			if (silentIn) {
 				zero.assign(n, 0.0f);
 			}
-			if (!silentIn && !Finite(src, static_cast<std::size_t>(n) * layout.in)) {
+			if (!silentIn && !std::isfinite(Peak(src, static_cast<std::size_t>(n) * layout.in))) {
+				broken.fetch_add(1, std::memory_order_relaxed);
 				g_brokenInput.fetch_add(1, std::memory_order_relaxed);
 			}
 			float* inData[1]{ silentIn ? zero.data() : const_cast<float*>(src) };
@@ -438,7 +452,11 @@ namespace Binaural
 			params.hrtf = current->handle.load();
 			tail = iplBinauralEffectApply(effect, &params, &inBuf, &outBuf) == IPL_AUDIOEFFECTSTATE_TAILREMAINING;
 			current->users.fetch_sub(1);
-			if (!Finite(left.data(), n) || !Finite(right.data(), n)) {
+			const float topLeft = Peak(left.data(), n), topRight = Peak(right.data(), n);
+			if (std::isfinite(topLeft) && std::isfinite(topRight)) {
+				Raise(peak, (std::max)(topLeft, topRight));
+			} else {
+				broken.fetch_add(1, std::memory_order_relaxed);
 				g_brokenHrtf.fetch_add(1, std::memory_order_relaxed);
 			}
 			for (std::uint32_t i = 0; i < n; ++i) {
@@ -450,6 +468,9 @@ namespace Binaural
 			}
 			wasOn = true;
 			a_out->flags = kValid;
+			if (!silentIn) {
+				g_positionedNow.fetch_add(1, std::memory_order_relaxed);
+			}
 			g_binauralFrames.fetch_add(n, std::memory_order_relaxed);
 		}
 		virtual std::uint32_t __stdcall CalcInputFrames(std::uint32_t a_frames) { return a_frames; }
@@ -463,6 +484,8 @@ namespace Binaural
 			slots[next] = valid ? Direction{ a_x, a_y, a_z, a_on, a_distance } : Direction{ slots[last].x, slots[last].y, slots[last].z, a_on, slots[last].distance };
 			slot.store(next, std::memory_order_release);
 		}
+
+		Level Take() { return { peak.exchange(0.0f, std::memory_order_relaxed), broken.exchange(0, std::memory_order_relaxed) }; }
 
 	private:
 		~Effect()
@@ -489,6 +512,8 @@ namespace Binaural
 		std::vector<float> left, right, zero, distant, mixed;
 		Direction          slots[2]{ { 0.0f, 0.0f, -1.0f, false }, { 0.0f, 0.0f, -1.0f, false } };
 		std::atomic<int>   slot{ 0 };
+		std::atomic<float> peak{ 0.0f };
+		std::atomic<std::uint32_t> broken{ 0 };
 	};
 
 	class Fold final
@@ -571,6 +596,12 @@ namespace Binaural
 			}
 			const std::uint32_t n = a_in->frames;
 			CheckTime(n);
+			Raise(g_positionedMost, g_positionedNow.exchange(0, std::memory_order_relaxed));
+			Raise(g_plainMost, g_plainNow.exchange(0, std::memory_order_relaxed));
+			const bool summary = working && Settings::GetSingleton().log;
+			if (summary) {
+				g_mixFrames.fetch_add(n, std::memory_order_relaxed);
+			}
 			const auto* const   src = static_cast<const float*>(a_in->buffer);
 			auto* const         dst = static_cast<float*>(a_out->buffer);
 			a_out->frames = n;
@@ -585,7 +616,7 @@ namespace Binaural
 			}
 			const bool folding = fold && a_enabled && Settings::GetSingleton().enabled.load(std::memory_order_relaxed);
 			if (!working || !folding) {
-				if (working && (!fold || record)) {
+				if (working && (!fold || record || summary)) {
 					Meter meter;
 					for (std::uint32_t i = 0; i < n; ++i) {
 						const auto [l, r] = Mix(src + i * kMixChannels);
@@ -594,6 +625,9 @@ namespace Binaural
 					}
 					if (!fold) {
 						meter.Report();
+					}
+					if (summary) {
+						meter.Summarize();
 					}
 					if (record) {
 						Recorder::Commit(n);
@@ -615,6 +649,9 @@ namespace Binaural
 				d[2] = d[3] = d[4] = d[5] = 0.0f;
 			}
 			meter.Report();
+			if (summary) {
+				meter.Summarize();
+			}
 			if (record) {
 				Recorder::Commit(n);
 			}
@@ -627,16 +664,31 @@ namespace Binaural
 		{
 			float         peak{ 0.0f };
 			std::uint32_t loud{ 0 }, broken{ 0 };
+			float         peakLeft{ 0.0f }, peakRight{ 0.0f }, powerLeft{ 0.0f }, powerRight{ 0.0f };
 
 			void Add(float a_left, float a_right)
 			{
 				const float top = (std::max)(std::fabs(a_left), std::fabs(a_right));
 				if (!std::isfinite(a_left) || !std::isfinite(a_right)) {
 					++broken;
-				} else if (top > 1.0f) {
+					return;
+				}
+				if (top > 1.0f) {
 					++loud;
 					peak = (std::max)(peak, top);
 				}
+				peakLeft = (std::max)(peakLeft, std::fabs(a_left));
+				peakRight = (std::max)(peakRight, std::fabs(a_right));
+				powerLeft += a_left * a_left;
+				powerRight += a_right * a_right;
+			}
+
+			void Summarize() const
+			{
+				Raise(g_mixPeakLeft, peakLeft);
+				Raise(g_mixPeakRight, peakRight);
+				g_mixPowerLeft.fetch_add(powerLeft, std::memory_order_relaxed);
+				g_mixPowerRight.fetch_add(powerRight, std::memory_order_relaxed);
 			}
 
 			void Report() const
@@ -752,6 +804,15 @@ namespace Binaural
 	{
 		return { g_binauralFrames.exchange(0), g_passFrames.exchange(0), g_locks.load(), g_badLocks.load(), static_cast<double>(g_ticks.exchange(0)) * 1000.0 / TicksPerSecond() };
 	}
+
+	Mix TakeMix()
+	{
+		const auto frames = static_cast<double>((std::max)(g_mixFrames.exchange(0), std::uint64_t{ 1 }));
+		return { g_mixPeakLeft.exchange(0.0f), g_mixPeakRight.exchange(0.0f), static_cast<float>(std::sqrt(g_mixPowerLeft.exchange(0.0) / frames)), static_cast<float>(std::sqrt(g_mixPowerRight.exchange(0.0) / frames)),
+			g_positionedMost.exchange(0), g_plainMost.exchange(0) };
+	}
+
+	Level TakeLevel(Effect* a_effect) { return a_effect ? a_effect->Take() : Level{}; }
 
 	Problems TakeProblems()
 	{
