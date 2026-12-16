@@ -141,7 +141,7 @@ namespace Menu
 			if (ui::IsItemDeactivatedAfterEdit()) {
 				settings.Save();
 			}
-			Tooltip("Steam Audio's volume correction factor for the HRTF data. 1.4 is the default (about 3 dB louder than 1.0); 1.0 uses the HRTF data without any change, 0.5 makes binaural sounds about 6 dB quieter and 2.0 about 6 dB louder. 0.0 is silent.");
+			Tooltip("Steam Audio's volume correction factor for the HRTF data. 1.3 is the default (about 2 dB louder than 1.0); 1.0 uses the HRTF data without any change, 0.5 makes binaural sounds about 6 dB quieter and 2.0 about 6 dB louder. 0.0 is silent.");
 			float distance = settings.distanceEffect;
 			if (Slider("Voice distance fade", "##Voice distance fade", distance, 1.0f)) {
 				settings.distanceEffect = std::clamp(std::round(distance * 100.0f) / 100.0f, 0.0f, 1.0f);
@@ -149,7 +149,7 @@ namespace Menu
 			if (ui::IsItemDeactivatedAfterEdit()) {
 				settings.Save();
 			}
-			Tooltip("Makes NPC and creature voices fade faster with distance.\n\nAt 1.0, a normal NPC voice gets this much quieter than with this setting off:\n5 m: 1 dB (barely noticeable)\n10 m: 5.5 dB (clearly quieter)\n15 m: 12 dB (less than half as loud)\n20 m: 20 dB (about a quarter as loud)\n\nCloser than 3 m nothing changes. 0.5 gives half of these dB values. 0.7 is the default, 0.0 is off.");
+			Tooltip("Makes NPC and creature voices fade faster with distance.\n\nAt 1.0, a normal NPC voice gets this much quieter than with this setting off:\n5 m: 1 dB (barely noticeable)\n10 m: 5.5 dB (clearly quieter)\n15 m: 12 dB (less than half as loud)\n20 m: 20 dB (about a quarter as loud)\n\nCloser than 3 m nothing changes. 0.5 gives half of these dB values. 0.2 is the default, 0.0 is off.");
 		}
 
 		void RenderSoundTest()

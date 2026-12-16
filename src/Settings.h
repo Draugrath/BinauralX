@@ -78,8 +78,8 @@ public:
 	std::atomic<bool>  log{ false };
 	std::atomic<int>   hrtf{ 0 };
 	std::atomic<bool>  rmsNormalization{ true };
-	std::atomic<float> hrtfVolume{ 1.4f };
-	std::atomic<float> distanceEffect{ 0.7f };
+	std::atomic<float> hrtfVolume{ 1.3f };
+	std::atomic<float> distanceEffect{ 0.2f };
 
 private:
 	struct Entry
