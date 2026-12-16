@@ -141,7 +141,7 @@ namespace Menu
 			if (ui::IsItemDeactivatedAfterEdit()) {
 				settings.Save();
 			}
-			Tooltip("Steam Audio's volume correction factor for the HRTF data. 1.0 (default) uses the HRTF data without any change; 0.5 makes binaural sounds about 6 dB quieter and 2.0 about 6 dB louder. 0.0 is silent.");
+			Tooltip("Steam Audio's volume correction factor for the HRTF data. 1.4 is the default (about 3 dB louder than 1.0); 1.0 uses the HRTF data without any change, 0.5 makes binaural sounds about 6 dB quieter and 2.0 about 6 dB louder. 0.0 is silent.");
 			float distance = settings.distanceEffect;
 			if (Slider("Voice distance fade", "##Voice distance fade", distance, 1.0f)) {
 				settings.distanceEffect = std::clamp(std::round(distance * 100.0f) / 100.0f, 0.0f, 1.0f);

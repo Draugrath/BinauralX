@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Changed
 - Steam Audio's built-in HRTF is now the default (`iHRTF = 0`). The SADIE II presets are still available in the menu. An
   existing `BinauralX.ini` keeps its own setting.
+- The default HRTF volume is now 1.4 instead of 1.0 (`fHRTFVolume`), which makes 3D sounds about 3 dB louder.
 - The in-game menu now uses SKSE Menu Framework's own style and follows its theme.
 
 ### Removed
