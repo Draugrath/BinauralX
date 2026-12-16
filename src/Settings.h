@@ -15,6 +15,8 @@ public:
 	static constexpr int         kHrtfCount = 4;
 	static constexpr int         kCustomHrtf = kHrtfCount;
 	static constexpr float       kMaxHrtfVolume = 5.0f;
+	static constexpr float       kMinPerspectiveFactor = 0.25f;
+	static constexpr float       kMaxPerspectiveFactor = 4.0f;
 
 	void Load()
 	{
@@ -42,9 +44,13 @@ public:
 				hrtfVolume = std::fmin(std::fmax(std::strtof(value.c_str(), nullptr), 0.0f), kMaxHrtfVolume);
 			} else if (key == "fDistanceEffect") {
 				distanceEffect = std::clamp(std::strtof(value.c_str(), nullptr), 0.0f, 1.0f);
+			} else if (key == "bPerspectiveCorrection") {
+				perspectiveCorrection = on;
+			} else if (key == "fPerspectiveCorrectionFactor") {
+				perspectiveFactor = std::fmin(std::fmax(std::strtof(value.c_str(), nullptr), kMinPerspectiveFactor), kMaxPerspectiveFactor);
 			}
 		}
-		logger::info("Settings: enabled {}, log {}, HRTF {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load());
+		logger::info("Settings: enabled {}, log {}, HRTF {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}, perspective correction {}, factor {:.2f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load(), perspectiveCorrection.load(), perspectiveFactor.load());
 	}
 
 	void Save() const
@@ -68,13 +74,17 @@ public:
 		if (const auto old = Find(text, "fDistanceEffect"); !old || std::strtof(old->value.c_str(), nullptr) != distanceEffect) {
 			Set(text, "fDistanceEffect", std::format("{:.2f}", distanceEffect.load()));
 		}
+		SetBool(text, "bPerspectiveCorrection", perspectiveCorrection);
+		if (const auto old = Find(text, "fPerspectiveCorrectionFactor"); !old || std::strtof(old->value.c_str(), nullptr) != perspectiveFactor) {
+			Set(text, "fPerspectiveCorrectionFactor", std::format("{:.2f}", perspectiveFactor.load()));
+		}
 		SetBool(text, "bLog", log);
 
 		std::ofstream file(kPath, std::ios::binary | std::ios::trunc);
 		file.write(text.data(), static_cast<std::streamsize>(text.size()));
 		file.close();
 		if (file) {
-			logger::info("Settings saved: enabled {}, log {}, HRTF {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load());
+			logger::info("Settings saved: enabled {}, log {}, HRTF {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}, perspective correction {}, factor {:.2f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load(), perspectiveCorrection.load(), perspectiveFactor.load());
 		} else {
 			logger::error("Settings not saved: {} could not be written", kPath);
 		}
@@ -98,6 +108,8 @@ public:
 	std::atomic<bool>  rmsNormalization{ true };
 	std::atomic<float> hrtfVolume{ 1.3f };
 	std::atomic<float> distanceEffect{ 0.2f };
+	std::atomic<bool>  perspectiveCorrection{ false };
+	std::atomic<float> perspectiveFactor{ 1.0f };
 
 private:
 	mutable std::mutex customLock;

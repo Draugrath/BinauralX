@@ -1,6 +1,7 @@
 #include "PCH.h"
 #include "Menu.h"
 #include "Binaural.h"
+#include "Camera.h"
 #include "Hrtf.h"
 #include "Recorder.h"
 #include "Settings.h"
@@ -87,11 +88,11 @@ namespace Menu
 			ui::Separator();
 		}
 
-		bool Slider(const char* a_name, const char* a_id, float& a_value, float a_max)
+		bool Slider(const char* a_name, const char* a_id, float& a_value, float a_max, float a_min = 0.0f)
 		{
 			ui::TextUnformatted(a_name);
 			ui::SetNextItemWidth(-1.0f);
-			return ui::SliderFloat(a_id, &a_value, 0.0f, a_max, "%.2f");
+			return ui::SliderFloat(a_id, &a_value, a_min, a_max, "%.2f");
 		}
 
 		void RenderHrtfs()
@@ -138,6 +139,37 @@ namespace Menu
 			}
 		}
 
+		void RenderPerspective()
+		{
+			auto&      settings = Settings::GetSingleton();
+			const bool supported = Camera::Supported();
+			if (!supported) {
+				ui::BeginDisabled();
+			}
+			bool perspective = settings.perspectiveCorrection;
+			if (ui::Checkbox("Perspective correction", &perspective)) {
+				settings.perspectiveCorrection = perspective;
+				if (perspective) {
+					Camera::Install();
+				}
+				settings.Save();
+			}
+			Tooltip("Makes you hear people and sounds where you see them on your screen.\n\nSkyrim squeezes a wide view onto your screen, so someone who looks only a little to the side can sound far to the side.\n\nOff: you hear them at their real angle in the game world.\nOn: you hear them where you see them, so voices sound less one-sided.\n\nExample: an NPC 30 degrees to the side sounds like 19 degrees (field of view 80, factor 1.0). Sounds straight ahead or exactly to your left or right stay the same.\n\nWorks in first and third person, not in VR. Off by default. Based on the perspective correction in Steam Audio's Unity plugin.");
+			if (perspective) {
+				float factor = settings.perspectiveFactor;
+				if (Slider("Perspective correction factor", "##Perspective correction factor", factor, Settings::kMaxPerspectiveFactor, Settings::kMinPerspectiveFactor)) {
+					settings.perspectiveFactor = std::clamp(std::round(factor * 100.0f) / 100.0f, Settings::kMinPerspectiveFactor, Settings::kMaxPerspectiveFactor);
+				}
+				if (ui::IsItemDeactivatedAfterEdit()) {
+					settings.Save();
+				}
+				Tooltip("How big your screen looks to you: its width divided by how far away you sit.\n\nLower: sounds in front of you move closer to the middle.\nHigher: they spread further to the sides.\n\nExamples for 16:9 screens:\n24 inch, 60 cm away: 0.9\n27 inch, 60 cm away: 1.0\n32 inch, 70 cm away: 1.0\n55 inch TV, 2.5 m away: 0.5\n\nNot sure? Leave it at 1.0.");
+			}
+			if (!supported) {
+				ui::EndDisabled();
+			}
+		}
+
 		void RenderSettings()
 		{
 			auto& settings = Settings::GetSingleton();
@@ -174,6 +206,7 @@ namespace Menu
 				settings.Save();
 			}
 			Tooltip("Makes NPC and creature voices fade faster with distance.\n\nAt 1.0, a normal NPC voice gets this much quieter than with this setting off:\n5 m: 1 dB (barely noticeable)\n10 m: 5.5 dB (clearly quieter)\n15 m: 12 dB (less than half as loud)\n20 m: 20 dB (about a quarter as loud)\n\nCloser than 3 m nothing changes. 0.5 gives half of these dB values. 0.2 is the default, 0.0 is off.");
+			RenderPerspective();
 		}
 
 		void RenderSoundTest()

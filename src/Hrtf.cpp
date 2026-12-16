@@ -1,5 +1,6 @@
 #include "PCH.h"
 #include "Hrtf.h"
+#include "Camera.h"
 #include "Binaural.h"
 #include "Settings.h"
 
@@ -149,6 +150,7 @@ namespace Hrtf
 			Sound              sound;
 		};
 		thread_local Pending t_pending{};
+		thread_local bool    t_soundTest{ false };
 
 		std::atomic<std::uint64_t> g_calcs{ 0 }, g_binauralSets{ 0 }, g_plainSets{ 0 }, g_otherSets{ 0 }, g_nullDest{ 0 }, g_otherSounds{ 0 }, g_voicesMade{ 0 }, g_voicesFailed{ 0 };
 		std::atomic<std::uint64_t> g_badListener{ 0 }, g_badSound{ 0 }, g_badVolume{ 0 };
@@ -636,6 +638,10 @@ namespace Hrtf
 			float x = d.x * r.x + d.y * r.y + d.z * r.z;
 			float y = d.x * t.x + d.y * t.y + d.z * t.z;
 			float z = -(d.x * f.x + d.y * f.y + d.z * f.z);
+			if (const float scale = t_soundTest ? 1.0f : Camera::PerspectiveScale(); scale != 1.0f) {
+				x *= scale;
+				y *= scale;
+			}
 			Normalize(x, y, z);
 			const float       units = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
 			const auto* const sound = GameSound(a_dsp);
@@ -1059,6 +1065,8 @@ namespace Hrtf
 
 	void Calculate(const void* a_instance, const void* a_listener, const void* a_emitter, std::uint32_t a_flags, void* a_dsp)
 	{
+		t_soundTest = true;
 		CalculateThunk(a_instance, static_cast<const X3DAUDIO_LISTENER*>(a_listener), static_cast<const X3DAUDIO_EMITTER*>(a_emitter), a_flags, static_cast<DSPSettings*>(a_dsp));
+		t_soundTest = false;
 	}
 }

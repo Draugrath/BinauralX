@@ -102,6 +102,8 @@ endif()
 set(SOURCES
     "${CMAKE_SOURCE_DIR}/src/Plugin.cpp"
     "${CMAKE_SOURCE_DIR}/src/Settings.h"
+    "${CMAKE_SOURCE_DIR}/src/Camera.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Camera.h"
     "${CMAKE_SOURCE_DIR}/src/Hrtf.cpp"
     "${CMAKE_SOURCE_DIR}/src/Hrtf.h"
     "${CMAKE_SOURCE_DIR}/src/Binaural.cpp"

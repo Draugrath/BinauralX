@@ -1,6 +1,7 @@
 #include "PCH.h"
 #include "Version.h"
 #include "Settings.h"
+#include "Camera.h"
 #include "Hrtf.h"
 #include "Menu.h"
 
@@ -38,6 +39,9 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	Settings::GetSingleton().Load();
 	if (Settings::GetSingleton().enabled) {
 		Hrtf::Install();
+	}
+	if (Settings::GetSingleton().perspectiveCorrection) {
+		Camera::Install();
 	}
 	SKSE::GetMessagingInterface()->RegisterListener([](SKSE::MessagingInterface::Message* a_message) {
 		if (a_message->type == SKSE::MessagingInterface::kPostLoad && Menu::Register() && !Settings::GetSingleton().enabled) {
