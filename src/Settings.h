@@ -76,7 +76,7 @@ public:
 
 	std::atomic<bool>  enabled{ true };
 	std::atomic<bool>  log{ false };
-	std::atomic<int>   hrtf{ 0 };
+	std::atomic<int>   hrtf{ 3 };
 	std::atomic<bool>  rmsNormalization{ true };
 	std::atomic<float> hrtfVolume{ 1.3f };
 	std::atomic<float> distanceEffect{ 0.2f };
