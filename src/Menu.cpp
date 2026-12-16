@@ -111,7 +111,7 @@ namespace Menu
 				}
 				ui::EndCombo();
 			}
-			Tooltip("The head used for the HRTF. CIPIC: Center for Image Processing and Integrated Computing (University of California, Davis). SADIE: Spatial Audio For Domestic Interactive Entertainment (University of York). BinauralX balanced: subject D1 changed so that left and right are equal, with a smoother tone and more accurate timing between heights. Choose whatever sounds great to you.");
+			Tooltip("The head used for the HRTF. CIPIC: Center for Image Processing and Integrated Computing (University of California, Davis). SADIE: Spatial Audio For Domestic Interactive Entertainment (University of York). BinauralX balanced: subject D1 changed so that left and right are equal, with a smoother tone and more accurate timing between heights. Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the HRTF volume if 3D sounds are too loud or too quiet.");
 		}
 
 		void RenderSettings()
