@@ -3,6 +3,13 @@
 All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-16
+
+### Fixed
+- BinauralX now works together with Audio Occlusion. Before, Audio Occlusion pushed BinauralX out of the game's sound
+  functions, so the HRTF stopped working and sounds could get wrong or extremely high volumes. BinauralX now installs
+  itself before other sound mods.
+
 ## [1.1.0] - 2026-12-14
 
 ### Added

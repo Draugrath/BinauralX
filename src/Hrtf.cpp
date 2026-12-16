@@ -823,6 +823,28 @@ namespace Hrtf
 			Binaural::Release(effect);
 		}
 
+		SetOutputMatrix_t HookVoice(void* a_voice)
+		{
+			if (const auto* const c = ClassOf(a_voice)) {
+				return c->setOutputMatrix;
+			}
+			auto** vtable = *static_cast<void***>(a_voice);
+			g_classes.push_back({ vtable, PatchSlot<SetOutputMatrix_t>(vtable, kSetOutputMatrix, reinterpret_cast<void*>(SetOutputMatrixThunk)),
+				PatchSlot<DestroyVoice_t>(vtable, kDestroyVoice, reinterpret_cast<void*>(DestroyVoiceThunk)), PatchSlot<SetVolume_t>(vtable, kSetVolume, reinterpret_cast<void*>(SetVolumeThunk)) });
+			logger::info("Source voice class {} hooked", g_classes.size());
+			return g_classes.back().setOutputMatrix;
+		}
+
+		HRESULT CreatePlainVoice(void* a_engine, void** a_voice, const WAVEFORMATEX* a_format, std::uint32_t a_flags, float a_maxRatio, void* a_callback, const void* a_sends, const EffectChain* a_chain)
+		{
+			const auto result = g_createSourceVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
+			if (SUCCEEDED(result) && a_voice && *a_voice) {
+				std::scoped_lock guard(g_lock);
+				HookVoice(*a_voice);
+			}
+			return result;
+		}
+
 		void KeepDefaultLevels(void* a_voice, SetOutputMatrix_t a_set, const void* a_sends, bool a_gameEngine, const Binaural::Layout& a_layout)
 		{
 			const auto set = [&](void* a_dest, std::uint32_t a_channels) {
@@ -864,12 +886,12 @@ namespace Hrtf
 			const std::uint32_t channels = a_format ? a_format->nChannels : 0;
 			const bool          chainSame = !a_chain || !a_chain->count || !a_chain->descriptors || a_chain->descriptors[a_chain->count - 1].outputChannels == channels;
 			if (!g_active.load() || (channels != 1 && (channels != 2 || a_engine != g_engine)) || !chainSame) {
-				return g_createSourceVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
+				return CreatePlainVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
 			}
 			const auto& layout = channels == 1 ? Binaural::kMono : Binaural::kStereo;
 			auto* const effect = Binaural::Create(layout);
 			if (!effect) {
-				return g_createSourceVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
+				return CreatePlainVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
 			}
 			Binaural::SetFileRate(effect, a_format->nSamplesPerSec);
 			std::vector<EffectDescriptor> descriptors;
@@ -884,19 +906,13 @@ namespace Hrtf
 				if (g_voicesFailed.fetch_add(1) < 5) {
 					logger::error("Source voice with the effect failed (0x{:X}); made without it", static_cast<std::uint32_t>(result));
 				}
-				return g_createSourceVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
+				return CreatePlainVoice(a_engine, a_voice, a_format, a_flags, a_maxRatio, a_callback, a_sends, a_chain);
 			}
 			SetOutputMatrix_t setOutputMatrix{ nullptr };
 			{
 				std::scoped_lock guard(g_lock);
-				if (!ClassOf(*a_voice)) {
-					auto** vtable = *static_cast<void***>(*a_voice);
-					g_classes.push_back({ vtable, PatchSlot<SetOutputMatrix_t>(vtable, kSetOutputMatrix, reinterpret_cast<void*>(SetOutputMatrixThunk)),
-						PatchSlot<DestroyVoice_t>(vtable, kDestroyVoice, reinterpret_cast<void*>(DestroyVoiceThunk)), PatchSlot<SetVolume_t>(vtable, kSetVolume, reinterpret_cast<void*>(SetVolumeThunk)) });
-					logger::info("Source voice class {} hooked", g_classes.size());
-				}
 				g_voices[*a_voice] = { effect, {} };
-				setOutputMatrix = ClassOf(*a_voice)->setOutputMatrix;
+				setOutputMatrix = HookVoice(*a_voice);
 			}
 			KeepDefaultLevels(*a_voice, setOutputMatrix, a_sends, a_engine == g_engine, layout);
 			g_voicesMade.fetch_add(1, std::memory_order_relaxed);
@@ -949,15 +965,37 @@ namespace Hrtf
 			return result;
 		}
 
+		void HookEngine(void* a_engine)
+		{
+			static void** hooked{ nullptr };
+			auto** const  vtable = *static_cast<void***>(a_engine);
+			if (vtable == hooked) {
+				return;
+			}
+			if (hooked && hooked[kCreateMasteringVoice] == reinterpret_cast<void*>(CreateMasteringVoiceThunk) && hooked[kCreateSourceVoice] == reinterpret_cast<void*>(CreateSourceVoiceThunk)) {
+				PatchSlot<CreateMasteringVoice_t>(hooked, kCreateMasteringVoice, reinterpret_cast<void*>(g_createMasteringVoice));
+				PatchSlot<CreateSourceVoice_t>(hooked, kCreateSourceVoice, reinterpret_cast<void*>(g_createSourceVoice));
+			}
+			hooked = vtable;
+			g_createMasteringVoice = PatchSlot<CreateMasteringVoice_t>(vtable, kCreateMasteringVoice, reinterpret_cast<void*>(CreateMasteringVoiceThunk));
+			g_createSourceVoice = PatchSlot<CreateSourceVoice_t>(vtable, kCreateSourceVoice, reinterpret_cast<void*>(CreateSourceVoiceThunk));
+			logger::info("XAudio2 created: voice creation hooked");
+		}
+
 		HRESULT __stdcall CoCreateInstanceThunk(REFCLSID a_clsid, LPUNKNOWN a_outer, DWORD a_context, REFIID a_iid, LPVOID* a_out)
 		{
+			const bool audio = !g_engine && a_out && (Same(a_clsid, kXAudio2) || Same(a_clsid, kXAudio2Debug)) && Same(a_iid, kIXAudio2);
+			void*      first{ nullptr };
+			if (audio && SUCCEEDED(CoCreateInstance(a_clsid, nullptr, a_context, a_iid, &first)) && first) {
+				HookEngine(first);
+			}
 			const auto result = g_coCreateInstance(a_clsid, a_outer, a_context, a_iid, a_out);
-			if (SUCCEEDED(result) && a_out && *a_out && !g_engine && (Same(a_clsid, kXAudio2) || Same(a_clsid, kXAudio2Debug)) && Same(a_iid, kIXAudio2)) {
+			if (audio && SUCCEEDED(result) && *a_out) {
 				g_engine = *a_out;
-				auto** vtable = *static_cast<void***>(g_engine);
-				g_createMasteringVoice = PatchSlot<CreateMasteringVoice_t>(vtable, kCreateMasteringVoice, reinterpret_cast<void*>(CreateMasteringVoiceThunk));
-				g_createSourceVoice = PatchSlot<CreateSourceVoice_t>(vtable, kCreateSourceVoice, reinterpret_cast<void*>(CreateSourceVoiceThunk));
-				logger::info("XAudio2 created: voice creation hooked");
+				HookEngine(g_engine);
+			}
+			if (first) {
+				static_cast<IUnknown*>(first)->Release();
 			}
 			return result;
 		}
