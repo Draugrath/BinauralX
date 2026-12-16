@@ -99,9 +99,17 @@ namespace Menu
 			auto& settings = Settings::GetSingleton();
 			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in (CIPIC HRTF Database, subject 124, real person)", "SADIE II Database, subject D1 (KU100 dummy head)", "SADIE II Database, subject H12 (real person)", "BinauralX balanced (made from SADIE II D1, left and right equal)" };
 			ui::TextUnformatted("HRTF");
-			const int current = std::clamp(settings.hrtf.load(), 0, Settings::kHrtfCount - 1);
+			static std::vector<std::string> files;
+			static bool                     open = false;
+			const int                       current = std::clamp(settings.hrtf.load(), 0, Settings::kCustomHrtf);
+			const auto                      custom = settings.CustomHrtf();
+			const auto                      name = current == Settings::kCustomHrtf ? std::format("Custom: {}", custom.empty() ? "no file" : custom) : std::string(kHrtfs[current]);
 			ui::SetNextItemWidth(-1.0f);
-			if (ui::BeginCombo("##HRTF", kHrtfs[current])) {
+			if (ui::BeginCombo("##HRTF", name.c_str())) {
+				if (!open) {
+					files = Binaural::CustomHrtfs();
+				}
+				open = true;
 				for (int i = 0; i < Settings::kHrtfCount; ++i) {
 					if (ui::Selectable(kHrtfs[i], i == current) && i != current) {
 						settings.hrtf = i;
@@ -109,9 +117,25 @@ namespace Menu
 						settings.Save();
 					}
 				}
+				for (const auto& file : files) {
+					const bool selected = current == Settings::kCustomHrtf && file == custom;
+					if (ui::Selectable(std::format("Custom: {}##{}", file, file).c_str(), selected) && !selected) {
+						settings.SetCustomHrtf(file);
+						settings.hrtf = Settings::kCustomHrtf;
+						Binaural::RebuildHrtfs();
+						settings.Save();
+					}
+				}
 				ui::EndCombo();
+			} else {
+				open = false;
 			}
-			Tooltip("The head used for the HRTF. CIPIC: Center for Image Processing and Integrated Computing (University of California, Davis). SADIE: Spatial Audio For Domestic Interactive Entertainment (University of York). BinauralX balanced: subject D1 changed so that left and right are equal, with a smoother tone and more accurate timing between heights. Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the HRTF volume if 3D sounds are too loud or too quiet.");
+			Tooltip("The head used for the HRTF. CIPIC: Center for Image Processing and Integrated Computing (University of California, Davis). SADIE: Spatial Audio For Domestic Interactive Entertainment (University of York). BinauralX balanced: subject D1 changed so that left and right are equal, with a smoother tone and more accurate timing between heights. Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the HRTF volume if 3D sounds are too loud or too quiet.\n\nTo use your own HRTF, put its .sofa file in SKSE/Plugins/BinauralX and choose it in this list.");
+			if (Binaural::HrtfFailed()) {
+				ui::PushTextWrapPos(0.0f);
+				ui::TextColored(kOrange, "%s", "This HRTF could not be loaded, so Steam Audio's built-in one is used. See BinauralX.log.");
+				ui::PopTextWrapPos();
+			}
 		}
 
 		void RenderSettings()

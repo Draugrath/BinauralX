@@ -8,6 +8,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Added
 - New HRTF "BinauralX balanced" (`iHRTF = 3`), made from SADIE II D1: left and right are equal, the tone is smoother and the
   timing between heights is more accurate.
+- Use your own HRTF: put its `.sofa` file in `SKSE/Plugins/BinauralX` and choose it in the HRTF list in the menu, or set
+  `iHRTF = 4` and `sCustomHRTF` in the INI. If the file cannot be loaded, Steam Audio's built-in HRTF is used instead.
 
 ### Changed
 - "BinauralX balanced" is now the default HRTF instead of SADIE II D1. The other HRTFs are still available in the menu. An

@@ -13,6 +13,7 @@ public:
 
 	static constexpr const char* kPath = "Data/SKSE/Plugins/BinauralX.ini";
 	static constexpr int         kHrtfCount = 4;
+	static constexpr int         kCustomHrtf = kHrtfCount;
 	static constexpr float       kMaxHrtfVolume = 5.0f;
 
 	void Load()
@@ -34,7 +35,9 @@ public:
 			} else if (key == "bRMSNormalization") {
 				rmsNormalization = on;
 			} else if (key == "iHRTF") {
-				hrtf = std::clamp(std::atoi(value.c_str()), 0, kHrtfCount - 1);
+				hrtf = std::clamp(std::atoi(value.c_str()), 0, kCustomHrtf);
+			} else if (key == "sCustomHRTF") {
+				SetCustomHrtf(value);
 			} else if (key == "fHRTFVolume") {
 				hrtfVolume = std::fmin(std::fmax(std::strtof(value.c_str(), nullptr), 0.0f), kMaxHrtfVolume);
 			} else if (key == "fDistanceEffect") {
@@ -55,6 +58,9 @@ public:
 		if (const auto old = Find(text, "iHRTF"); !old || std::atoi(old->value.c_str()) != hrtf) {
 			Set(text, "iHRTF", std::format("{}", hrtf.load()));
 		}
+		if (const auto custom = CustomHrtf(), saved = SavedText(text, "sCustomHRTF"); custom != saved) {
+			Set(text, "sCustomHRTF", custom);
+		}
 		SetBool(text, "bRMSNormalization", rmsNormalization);
 		if (const auto old = Find(text, "fHRTFVolume"); !old || std::strtof(old->value.c_str(), nullptr) != hrtfVolume) {
 			Set(text, "fHRTFVolume", std::format("{:.2f}", hrtfVolume.load()));
@@ -74,6 +80,18 @@ public:
 		}
 	}
 
+	std::string CustomHrtf() const
+	{
+		std::scoped_lock guard(customLock);
+		return customHrtf;
+	}
+
+	void SetCustomHrtf(const std::string& a_file)
+	{
+		std::scoped_lock guard(customLock);
+		customHrtf = a_file;
+	}
+
 	std::atomic<bool>  enabled{ true };
 	std::atomic<bool>  log{ false };
 	std::atomic<int>   hrtf{ 3 };
@@ -82,6 +100,9 @@ public:
 	std::atomic<float> distanceEffect{ 0.2f };
 
 private:
+	mutable std::mutex customLock;
+	std::string        customHrtf;
+
 	struct Entry
 	{
 		std::size_t begin, size;
@@ -97,12 +118,18 @@ private:
 			const auto equals = line.find('=');
 			if (line[0] != '#' && line[0] != ';' && line[0] != '[' && equals != std::string::npos && Trim(line.substr(0, equals)) == a_key) {
 				const auto value = Trim(line.substr(equals + 1));
-				const auto offset = value.empty() ? equals + 1 : line.find(value, equals + 1);
+				const auto offset = value.empty() ? equals + (line.compare(equals + 1, 1, " ") == 0 ? 2 : 1) : line.find(value, equals + 1);
 				found = Entry{ start + offset, value.size(), value };
 			}
 			start = end + 1;
 		}
 		return found;
+	}
+
+	static std::string SavedText(const std::string& a_text, std::string_view a_key)
+	{
+		const auto entry = Find(a_text, a_key);
+		return entry ? entry->value : std::string{};
 	}
 
 	static void Set(std::string& a_text, std::string_view a_key, const std::string& a_value)

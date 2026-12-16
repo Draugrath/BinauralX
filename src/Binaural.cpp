@@ -46,7 +46,7 @@ namespace Binaural
 			std::uint32_t              rate, frames;
 			std::atomic<IPLHRTF>       handle;
 			std::atomic<std::uint32_t> users{ 0 };
-			int                        head{ 0 };
+			std::string                file;
 		};
 
 		struct Library
@@ -58,6 +58,7 @@ namespace Binaural
 			bool                                     wakeUp{ false };
 		};
 		Library& g_library = *new Library();
+		std::atomic<bool> g_hrtfFailed{ false };
 
 		std::atomic<std::uint64_t> g_binauralFrames{ 0 }, g_passFrames{ 0 }, g_locks{ 0 }, g_badLocks{ 0 }, g_ticks{ 0 }, g_passTicks{ 0 };
 		std::atomic<std::uint64_t> g_brokenInput{ 0 }, g_brokenHrtf{ 0 }, g_brokenOutput{ 0 }, g_loudSamples{ 0 }, g_slowPasses{ 0 };
@@ -94,20 +95,29 @@ namespace Binaural
 			}
 		};
 
-		std::vector<char> ReadSofa(int a_head)
+		std::filesystem::path PathOf(const std::string& a_file) { return std::filesystem::path(std::u8string(a_file.begin(), a_file.end())).filename(); }
+
+		std::string SofaFile()
+		{
+			const auto& settings = Settings::GetSingleton();
+			const int   head = settings.hrtf;
+			return head == Settings::kCustomHrtf ? settings.CustomHrtf() : kSofaFiles[head];
+		}
+
+		std::vector<char> ReadSofa(const std::string& a_file)
 		{
 			std::vector<char> data;
-			if (a_head == 0) {
+			if (a_file.empty()) {
 				return data;
 			}
-			std::ifstream file(g_folder / kSofaFiles[a_head], std::ios::binary | std::ios::ate);
+			std::ifstream file(g_folder / PathOf(a_file), std::ios::binary | std::ios::ate);
 			if (file) {
 				data.resize(static_cast<std::size_t>(file.tellg()));
 				file.seekg(0);
 				file.read(data.data(), static_cast<std::streamsize>(data.size()));
 			}
 			if (!file || data.empty()) {
-				logger::error("{} could not be read: Steam Audio's built-in HRTF is used", kSofaFiles[a_head]);
+				logger::error("{} could not be read: Steam Audio's built-in HRTF is used", a_file);
 				data.clear();
 			}
 			return data;
@@ -170,20 +180,26 @@ namespace Binaural
 		{
 			for (;;) {
 				std::vector<Hrtf*> hrtfs;
-				int                head{ 0 };
+				std::string        file;
+				bool               custom{ false };
 				{
 					std::unique_lock guard(g_library.lock);
 					g_library.wake.wait(guard, [] { return g_library.wakeUp; });
-					head = Settings::GetSingleton().hrtf;
+					file = SofaFile();
+					custom = Settings::GetSingleton().hrtf == Settings::kCustomHrtf;
 					for (const auto& [key, hrtf] : g_library.hrtfs) {
-						if (hrtf && (g_library.rebuild || hrtf->head != head)) {
+						if (hrtf && (g_library.rebuild || hrtf->file != file)) {
 							hrtfs.push_back(hrtf);
 						}
 					}
 					g_library.wakeUp = false;
 					g_library.rebuild = false;
 				}
-				auto sofa = hrtfs.empty() ? std::vector<char>{} : ReadSofa(head);
+				auto sofa = hrtfs.empty() ? std::vector<char>{} : ReadSofa(file);
+				if (custom && file.empty()) {
+					logger::error("iHRTF is {} but sCustomHRTF is empty: Steam Audio's built-in HRTF is used", Settings::kCustomHrtf);
+					g_hrtfFailed = true;
+				}
 				for (auto* const hrtf : hrtfs) {
 					const auto start = std::chrono::steady_clock::now();
 					const auto next = BuildHrtf(hrtf->rate, hrtf->frames, sofa);
@@ -191,15 +207,18 @@ namespace Binaural
 						continue;
 					}
 					auto previous = hrtf->handle.exchange(next);
-					if (hrtf->head != head) {
-						hrtf->head = head;
-						logger::info("HRTF {} in use for {} Hz, {} frames ({} ms)", sofa.empty() ? "built-in" : kSofaFiles[head], hrtf->rate, hrtf->frames,
+					if (hrtf->file != file) {
+						hrtf->file = file;
+						logger::info("HRTF {} in use for {} Hz, {} frames ({} ms)", sofa.empty() ? "built-in" : file, hrtf->rate, hrtf->frames,
 							std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
 					}
 					while (hrtf->users.load() != 0) {
 						std::this_thread::sleep_for(1ms);
 					}
 					iplHRTFRelease(&previous);
+				}
+				if (!hrtfs.empty()) {
+					g_hrtfFailed = sofa.empty() && (custom || !file.empty());
 				}
 				std::this_thread::sleep_for(30ms);
 			}
@@ -824,5 +843,22 @@ namespace Binaural
 		std::scoped_lock guard(g_library.lock);
 		g_library.rebuild = true;
 		WakeBuilder();
+	}
+
+	bool HrtfFailed() { return g_hrtfFailed; }
+
+	std::vector<std::string> CustomHrtfs()
+	{
+		std::vector<std::string> files;
+		std::error_code          error;
+		for (std::filesystem::directory_iterator it(g_folder, error), end; !error && it != end; it.increment(error)) {
+			const auto name = it->path().filename().u8string();
+			std::string file(name.begin(), name.end());
+			if (!it->is_directory(error) && _wcsicmp(it->path().extension().c_str(), L".sofa") == 0 && std::ranges::none_of(kSofaFiles, [&](const char* a_own) { return _stricmp(a_own, file.c_str()) == 0; })) {
+				files.push_back(std::move(file));
+			}
+		}
+		std::ranges::sort(files);
+		return files;
 	}
 }
