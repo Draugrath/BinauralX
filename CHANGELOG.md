@@ -3,6 +3,16 @@
 All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.1.2] - 2026-12-16
+
+### Changed
+- Steam Audio's built-in HRTF is now the default (`iHRTF = 0`). The SADIE II presets are still available in the menu. An
+  existing `BinauralX.ini` keeps its own setting.
+- The in-game menu now uses SKSE Menu Framework's own style and follows its theme.
+
+### Removed
+- The logo in the in-game menu (`SKSE/Plugins/BinauralX/BinauralX.dds`). The title is now plain text.
+
 ## [1.1.1] - 2026-12-16
 
 ### Fixed
