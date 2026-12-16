@@ -3,6 +3,14 @@
 All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.1.3] - 2026-12-16
+
+### Added
+- Perspective correction, based on the one in Steam Audio's Unity plugin (`bPerspectiveCorrection`, off by default): 3D
+  sounds come from where you see them on your screen, so someone near the middle of the screen no longer sounds far to one
+  side. The screen size is found automatically; set how far away you sit in the menu (`fScreenDistance`). Works in first and
+  third person, not in VR.
+
 ## [1.1.2] - 2026-12-16
 
 ### Added
@@ -10,9 +18,6 @@ and the project uses [Semantic Versioning](https://semver.org/).
   timing between heights is more accurate.
 - Use your own HRTF: put its `.sofa` file in `SKSE/Plugins/BinauralX` and choose it in the HRTF list in the menu, or set
   `iHRTF = 4` and `sCustomHRTF` in the INI. If the file cannot be loaded, Steam Audio's built-in HRTF is used instead.
-- Perspective correction, based on the one in Steam Audio's Unity plugin (`bPerspectiveCorrection`, off by default): 3D
-  sounds come from where you see them on your screen, so someone near the middle of the screen no longer sounds far to one
-  side. Adjust it to your screen size with `fPerspectiveCorrectionFactor`. Works in first and third person, not in VR.
 
 ### Changed
 - "BinauralX balanced" is now the default HRTF instead of SADIE II D1. The other HRTFs are still available in the menu. An

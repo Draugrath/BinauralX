@@ -15,8 +15,10 @@ public:
 	static constexpr int         kHrtfCount = 4;
 	static constexpr int         kCustomHrtf = kHrtfCount;
 	static constexpr float       kMaxHrtfVolume = 5.0f;
-	static constexpr float       kMinPerspectiveFactor = 0.25f;
-	static constexpr float       kMaxPerspectiveFactor = 4.0f;
+	static constexpr float       kMinScreenDistance = 30.0f;
+	static constexpr float       kMaxScreenDistance = 400.0f;
+	static constexpr float       kMinScreenSize = 5.0f;
+	static constexpr float       kMaxScreenSize = 300.0f;
 
 	void Load()
 	{
@@ -46,11 +48,13 @@ public:
 				distanceEffect = std::clamp(std::strtof(value.c_str(), nullptr), 0.0f, 1.0f);
 			} else if (key == "bPerspectiveCorrection") {
 				perspectiveCorrection = on;
-			} else if (key == "fPerspectiveCorrectionFactor") {
-				perspectiveFactor = std::fmin(std::fmax(std::strtof(value.c_str(), nullptr), kMinPerspectiveFactor), kMaxPerspectiveFactor);
+			} else if (key == "fScreenDistance") {
+				screenDistance = Automatic(value, kMinScreenDistance, kMaxScreenDistance);
+			} else if (key == "fScreenSize") {
+				screenSize = Automatic(value, kMinScreenSize, kMaxScreenSize);
 			}
 		}
-		logger::info("Settings: enabled {}, log {}, HRTF {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}, perspective correction {}, factor {:.2f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load(), perspectiveCorrection.load(), perspectiveFactor.load());
+		logger::info("Settings: enabled {}, log {}, HRTF {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}, perspective correction {}, screen distance {:.0f}, screen size {:.1f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load(), perspectiveCorrection.load(), screenDistance.load(), screenSize.load());
 	}
 
 	void Save() const
@@ -75,8 +79,11 @@ public:
 			Set(text, "fDistanceEffect", std::format("{:.2f}", distanceEffect.load()));
 		}
 		SetBool(text, "bPerspectiveCorrection", perspectiveCorrection);
-		if (const auto old = Find(text, "fPerspectiveCorrectionFactor"); !old || std::strtof(old->value.c_str(), nullptr) != perspectiveFactor) {
-			Set(text, "fPerspectiveCorrectionFactor", std::format("{:.2f}", perspectiveFactor.load()));
+		if (const auto old = Find(text, "fScreenDistance"); !old || Automatic(old->value, kMinScreenDistance, kMaxScreenDistance) != screenDistance) {
+			Set(text, "fScreenDistance", std::format("{:.0f}", screenDistance.load()));
+		}
+		if (!Find(text, "fScreenSize")) {
+			Set(text, "fScreenSize", std::format("{:g}", screenSize.load()));
 		}
 		SetBool(text, "bLog", log);
 
@@ -84,7 +91,7 @@ public:
 		file.write(text.data(), static_cast<std::streamsize>(text.size()));
 		file.close();
 		if (file) {
-			logger::info("Settings saved: enabled {}, log {}, HRTF {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}, perspective correction {}, factor {:.2f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load(), perspectiveCorrection.load(), perspectiveFactor.load());
+			logger::info("Settings saved: enabled {}, log {}, HRTF {}, RMS normalization {}, HRTF volume {:.2f}, distance effect {:.2f}, perspective correction {}, screen distance {:.0f}, screen size {:.1f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), hrtfVolume.load(), distanceEffect.load(), perspectiveCorrection.load(), screenDistance.load(), screenSize.load());
 		} else {
 			logger::error("Settings not saved: {} could not be written", kPath);
 		}
@@ -109,7 +116,8 @@ public:
 	std::atomic<float> hrtfVolume{ 1.3f };
 	std::atomic<float> distanceEffect{ 0.2f };
 	std::atomic<bool>  perspectiveCorrection{ false };
-	std::atomic<float> perspectiveFactor{ 1.0f };
+	std::atomic<float> screenDistance{ 0.0f };
+	std::atomic<float> screenSize{ 0.0f };
 
 private:
 	mutable std::mutex customLock;
@@ -165,6 +173,12 @@ private:
 		if (!entry || (entry->value == "true" || entry->value == "1") != a_value) {
 			Set(a_text, a_key, a_value ? "true" : "false");
 		}
+	}
+
+	static float Automatic(const std::string& a_value, float a_min, float a_max)
+	{
+		const float value = std::strtof(a_value.c_str(), nullptr);
+		return value > 0.0f ? std::clamp(value, a_min, a_max) : 0.0f;
 	}
 
 	static std::string Trim(std::string a_text)

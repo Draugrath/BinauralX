@@ -1,5 +1,6 @@
 #include "PCH.h"
 #include "Camera.h"
+#include "Screen.h"
 #include "Settings.h"
 
 namespace Camera
@@ -32,6 +33,9 @@ namespace Camera
 					g_camera.store(camera, std::memory_order_release);
 					logger::info("Perspective correction: field of view {:.1f} degrees", FieldOfView(camera));
 				}
+			}
+			if (Settings::GetSingleton().perspectiveCorrection.load(std::memory_order_relaxed)) {
+				Screen::Refresh();
 			}
 			g_views[I].update(a_state, a_next);
 		}
@@ -134,6 +138,6 @@ namespace Camera
 		if (!(fov >= 1.0f && fov <= 170.0f)) {
 			return 1.0f;
 		}
-		return 0.5f * settings.perspectiveFactor.load(std::memory_order_relaxed) / std::tan(fov * std::numbers::pi_v<float> / 360.0f);
+		return 0.5f * Screen::Factor() / std::tan(fov * std::numbers::pi_v<float> / 360.0f);
 	}
 }

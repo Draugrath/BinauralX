@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(BinauralX VERSION 1.1.2 LANGUAGES CXX)
+project(BinauralX VERSION 1.1.3 LANGUAGES CXX)
 
 set(PLUGIN_VERSION_PATCH "${PROJECT_VERSION_PATCH}")
 if(PLUGIN_VERSION_PATCH STREQUAL "")
@@ -110,6 +110,8 @@ set(SOURCES
     "${CMAKE_SOURCE_DIR}/src/Binaural.h"
     "${CMAKE_SOURCE_DIR}/src/SoundTest.cpp"
     "${CMAKE_SOURCE_DIR}/src/SoundTest.h"
+    "${CMAKE_SOURCE_DIR}/src/Screen.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Screen.h"
     "${CMAKE_SOURCE_DIR}/src/Menu.cpp"
     "${CMAKE_SOURCE_DIR}/src/Recorder.cpp"
     "${CMAKE_SOURCE_DIR}/src/Recorder.h"
