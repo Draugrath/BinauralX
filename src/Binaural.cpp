@@ -39,7 +39,7 @@ namespace Binaural
 		IPLContext            g_context{ nullptr };
 		std::filesystem::path g_folder;
 
-		constexpr std::array<const char*, Settings::kHrtfCount> kSofaFiles{ "", "sadie_d1.sofa", "sadie_h12.sofa" };
+		constexpr std::array<const char*, Settings::kHrtfCount> kSofaFiles{ "", "sadie_d1.sofa", "sadie_h12.sofa", "sadie_d1_balanced.sofa" };
 
 		struct Hrtf
 		{

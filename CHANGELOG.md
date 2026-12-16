@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [1.1.2] - 2026-12-16
 
+### Added
+- New HRTF "BinauralX balanced" (`iHRTF = 3`), made from SADIE II D1: left and right are equal, the tone is smoother and the
+  timing between heights is more accurate.
+
 ### Changed
 - Steam Audio's built-in HRTF is now the default (`iHRTF = 0`). The SADIE II presets are still available in the menu. An
   existing `BinauralX.ini` keeps its own setting.

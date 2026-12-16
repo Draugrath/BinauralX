@@ -12,7 +12,7 @@ public:
 	}
 
 	static constexpr const char* kPath = "Data/SKSE/Plugins/BinauralX.ini";
-	static constexpr int         kHrtfCount = 3;
+	static constexpr int         kHrtfCount = 4;
 	static constexpr float       kMaxHrtfVolume = 5.0f;
 
 	void Load()

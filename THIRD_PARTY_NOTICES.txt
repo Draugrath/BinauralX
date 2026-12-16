@@ -9,7 +9,8 @@ its own license.
   third-party components (SteamAudio-THIRDPARTY.txt). BinauralX is not made or endorsed by Valve.
 - SADIE II Database, subjects D1 and H12 (https://www.york.ac.uk/sadie-project/database.html): Copyright 2018, University
   of York, Apache License 2.0. sadie_d1.sofa and sadie_h12.sofa ship unchanged in SKSE/Plugins/BinauralX/ with their
-  license (SADIE-II-LICENSE.txt).
+  license (SADIE-II-LICENSE.txt). sadie_d1_balanced.sofa is made from subject D1 and was changed for BinauralX: both
+  sides averaged and mirrored, smoothed tone, new delays and a new grid of directions.
 - CommonLibSSE-NG (https://github.com/alandtse/CommonLibSSE-NG): GPL-3.0-or-later with the Modding Exception and
   GPL-3.0 Linking Exception. Based on CommonLibSSE, Copyright (c) 2018 Ryan-rsm-McKenzie, MIT License.
 - spdlog (https://github.com/gabime/spdlog): Copyright (c) 2016 Gabi Melman, MIT License.

@@ -1,4 +1,6 @@
 SADIE II Database, subjects D1 and H12 (sadie_d1.sofa and sadie_h12.sofa, unchanged)
+sadie_d1_balanced.sofa is made from subject D1 and was changed for BinauralX: both sides averaged and mirrored,
+smoothed tone, new delays and a new grid of directions.
 Copyright 2018, University of York.
 Licensed under the Apache License, Version 2.0. Full text below.
 
