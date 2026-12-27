@@ -128,7 +128,7 @@ namespace Binaural
 		{
 			const auto& settings = Settings::GetSingleton();
 			const int   head = a_builtIn ? 0 : settings.hrtf.load();
-			if (!settings.hrtfCalibration || head >= Settings::kHrtfCount) {
+			if (head >= Settings::kHrtfCount) {
 				return 1.0f;
 			}
 			const float db = (settings.rmsNormalization ? kCalibrationGainRms : kCalibrationGainRaw)[head];

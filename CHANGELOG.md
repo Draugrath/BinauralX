@@ -7,15 +7,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 - The HRTF "SADIE II Database, subject D2 (KEMAR mannequin)".
-- "HRTF Calibration" (`bHRTFCalibration`, on by default): calibrates the loudness of each head with a fixed gain (the same for every
-  direction) so 3D sounds are as loud as in the game at Volume 1.0. A custom SOFA file keeps its own level.
+- Loudness calibration of each head: a fixed gain (the same for every direction) so 3D sounds are as loud as in the game at
+  Volume 1.0. Always on, no setting. A custom SOFA file keeps its own level.
 
 ### Changed
 - The "HRTF volume" slider (`fHRTFVolume`) is replaced by "Volume" (`fVolume`, 0.0 to 5.0, default 1.0): it changes all
   sounds and their echo by the same amount, 3D sounds and all other sounds (your own footsteps, wind and room tone, menus,
-  music). At 1.0, 3D sounds use Steam Audio's HRTF data without any change, about 2 dB quieter than the old default 1.3.
+  music). At 1.0, 3D sounds are as loud as in the game.
 - SADIE II D2 is now the default HRTF. The HRTF numbers changed: 0 Steam Audio built-in, 1 SADIE II D1, 2 SADIE II D2,
-  3 your own SOFA file.
+  3 your own SOFA file (was 4). An old `BinauralX.ini` with `iHRTF = 3` now means your own SOFA file, so use the new INI.
 
 ### Removed
 - The HRTFs "SADIE II Database, subject H12" and "BinauralX balanced".
