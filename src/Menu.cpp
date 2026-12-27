@@ -98,7 +98,7 @@ namespace Menu
 		void RenderHrtfs()
 		{
 			auto& settings = Settings::GetSingleton();
-			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in (CIPIC HRTF Database, subject 124, real person)", "SADIE II Database, subject D1 (KU100 dummy head)", "BinauralX balanced (made from SADIE II D1)" };
+			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in (CIPIC HRTF Database, subject 124, real person)", "SADIE II Database, subject D1 (KU100 dummy head)", "SADIE II Database, subject D1 (KU100 dummy head), balanced" };
 			ui::TextUnformatted("HRTF");
 			static std::vector<std::string> files;
 			static bool                     open = false;
@@ -131,7 +131,7 @@ namespace Menu
 			} else {
 				open = false;
 			}
-			Tooltip("The head used for the HRTF. CIPIC: Center for Image Processing and Integrated Computing (University of California, Davis). SADIE: Spatial Audio For Domestic Interactive Entertainment (University of York). BinauralX balanced: subject D1 changed so that left and right are equal, with a smoother tone and more accurate timing between heights. Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the volume if the sound is too loud or too quiet.\n\nTo use your own HRTF, put its .sofa file in SKSE/Plugins/BinauralX and choose it in this list.");
+			Tooltip("The head used for the HRTF. CIPIC: Center for Image Processing and Integrated Computing (University of California, Davis). SADIE: Spatial Audio For Domestic Interactive Entertainment (University of York). Balanced: subject D1 changed so that left and right are equal, with a smoother tone and more accurate timing between heights. Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the volume if the sound is too loud or too quiet.\n\nTo use your own HRTF, put its .sofa file in SKSE/Plugins/BinauralX and choose it in this list.");
 			if (Binaural::HrtfFailed()) {
 				ui::PushTextWrapPos(0.0f);
 				ui::TextColored(kOrange, "%s", "This HRTF could not be loaded, so Steam Audio's built-in one is used. See BinauralX.log.");
@@ -154,7 +154,7 @@ namespace Menu
 				}
 				settings.Save();
 			}
-			Tooltip("Makes you hear people and sounds where you see them on your screen.\n\nSkyrim squeezes a wide view onto your screen, so someone who looks only a little to the side can sound far to the side.\n\nOff: you hear them at their real angle in the game world.\nOn: you hear them where you see them, so voices sound less one-sided.\n\nExample: an NPC 30 degrees to the side sounds like about 19 degrees (field of view 80, 27 inch screen, 60 cm away). Sounds straight ahead or exactly to your left or right stay the same.\n\nWorks in first and third person, not in VR. Off by default. Based on the perspective correction in Steam Audio's Unity plugin.");
+			Tooltip("Perspective correction for spatialized sound sources. When perspective correction is enabled, instead of spatializing sounds from their world-space position relative to the listener, sounds are spatialized from their on-screen position relative to the user. This can improve perceived localization accuracy in 3D non-VR applications.\n\nFormula: the left/right and up/down parts of each sound's direction are multiplied by 0.5 * (picture height * 16 / 9 / distance to the screen) / tan(FOV / 2), FOV being the game's field of view; then the direction is normalized.\n\nBased on the perspective correction in Steam Audio's Unity plugin.");
 			if (perspective) {
 				Screen::Refresh();
 				float distance = Screen::Distance();
