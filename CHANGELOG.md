@@ -9,15 +9,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The "HRTF volume" slider (`fHRTFVolume`) is replaced by "Volume" (`fVolume`, 0.0 to 2.0, default 1.0): it changes all
   sounds and their echo by the same amount, 3D sounds and all other sounds (your own footsteps, wind and room tone, menus,
   music). At 1.0, 3D sounds use Steam Audio's HRTF data without any change, about 2 dB quieter than the old default 1.3.
-- Steam Audio built-in is now the default HRTF. The HRTF numbers changed: 0 Steam Audio built-in, 1 SADIE II D1, 2 OpenAL
-  Soft D1, 3 your own SOFA file.
-
-### Added
-- HRTF "OpenAL Soft D1" (`iHRTF = 2`): the version of SADIE II D1 used by OpenAL Soft, with one ear mirrored so that left
-  and right are equal.
+- Steam Audio built-in is now the default HRTF. The HRTF numbers changed: 0 Steam Audio built-in, 1 SADIE II D1, 2 BinauralX
+  balanced, 3 your own SOFA file.
 
 ### Removed
-- The HRTFs "SADIE II Database, subject H12" and "BinauralX balanced".
+- The HRTF "SADIE II Database, subject H12".
 
 ## [1.1.4] - 2026-12-27
 
