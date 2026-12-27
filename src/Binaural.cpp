@@ -249,6 +249,16 @@ namespace Binaural
 		}
 	}
 
+	float PlainGain(bool a_positioned)
+	{
+		const auto& settings = Settings::GetSingleton();
+		if (!settings.enabled.load(std::memory_order_relaxed)) {
+			return 1.0f;
+		}
+		const float gain = a_positioned ? settings.hrtfVolume.load(std::memory_order_relaxed) / Settings::kDefaultHrtfVolume : settings.otherVolume.load(std::memory_order_relaxed);
+		return std::isfinite(gain) && gain >= 0.0f ? gain : 1.0f;
+	}
+
 	class Effect final
 	{
 	public:
@@ -395,6 +405,11 @@ namespace Binaural
 			const bool        run = working && a_enabled && d.on && n == frames;
 			const bool        silentIn = a_in->flags == kSilent || !src;
 
+			const float target = PlainGain(d.on);
+			const float from = quiet ? target : plainGain;
+			plainGain = target;
+			quiet = silentIn;
+			const auto gainAt = [&](std::uint32_t a_frame) { return from + (target - from) * static_cast<float>(a_frame + 1) / static_cast<float>(n); };
 			if (!run) {
 				if (wasOn && effect) {
 					iplBinauralEffectReset(effect);
@@ -406,15 +421,16 @@ namespace Binaural
 					return;
 				}
 				for (std::uint32_t i = 0; i < n; ++i) {
+					const float gain = gainAt(i);
 					dst[i * layout.out + layout.left] = 0.0f;
 					dst[i * layout.out + layout.right] = 0.0f;
 					for (std::uint32_t c = 0; c < layout.in; ++c) {
-						dst[i * layout.out + layout.plain + c] = src[i * layout.in + c];
+						dst[i * layout.out + layout.plain + c] = src[i * layout.in + c] * gain;
 					}
 				}
 				a_out->flags = kValid;
 				if (const float top = Peak(src, static_cast<std::size_t>(n) * layout.in); std::isfinite(top)) {
-					Raise(peak, top);
+					Raise(peak, top * (std::max)(from, target));
 				} else {
 					broken.fetch_add(1, std::memory_order_relaxed);
 					g_brokenInput.fetch_add(1, std::memory_order_relaxed);
@@ -480,8 +496,9 @@ namespace Binaural
 			for (std::uint32_t i = 0; i < n; ++i) {
 				dst[i * layout.out + layout.left] = left[i];
 				dst[i * layout.out + layout.right] = right[i];
+				const float gain = gainAt(i);
 				for (std::uint32_t c = 0; c < layout.in; ++c) {
-					dst[i * layout.out + layout.plain + c] = silentIn ? 0.0f : src[i * layout.in + c];
+					dst[i * layout.out + layout.plain + c] = silentIn ? 0.0f : src[i * layout.in + c] * gain;
 				}
 			}
 			wasOn = true;
@@ -520,6 +537,8 @@ namespace Binaural
 		bool               working{ false };
 		bool               wasOn{ false };
 		bool               tail{ false };
+		float              plainGain{ 1.0f };
+		bool               quiet{ true };
 		std::uint32_t      frames{ 0 };
 		std::uint32_t      effectRate{ 0 }, effectFrames{ 0 };
 		IPLBinauralEffect  effect{ nullptr };

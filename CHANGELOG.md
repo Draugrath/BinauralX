@@ -3,6 +3,16 @@
 All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-27
+
+### Added
+- "Other sounds volume" slider (`fOtherVolume`, 0.0 to 2.0, default 1.0): the volume of all sounds that are not placed in
+  3D (your own footsteps, wind and room tone, menus, music) and their echo.
+
+### Changed
+- The HRTF volume now also changes the echo of 3D sounds by the same amount, so a sound and its echo stay in balance. At the
+  default 1.3 the echo is as before.
+
 ## [1.1.4] - 2026-12-27
 
 ### Removed
@@ -178,7 +188,8 @@ First public release.
 - INI settings `bEnabled` and `bLog` (a summary every 10 seconds: binaural audio time, sounds processed, CPU use).
 - Skyrim SE and AE (up to 1.7.104) and Skyrim VR builds.
 
-[1.1.4]: https://github.com/Draugrath/BinauralX/compare/052eab1...main
+[1.4.0]: https://github.com/Draugrath/BinauralX/compare/ebeb8f3...main
+[1.1.4]: https://github.com/Draugrath/BinauralX/compare/052eab1...ebeb8f3
 [1.1.0]: https://github.com/Draugrath/BinauralX/compare/a97e1a0...main
 [1.0.9]: https://github.com/Draugrath/BinauralX/compare/129edd6...a97e1a0
 [1.0.8]: https://github.com/Draugrath/BinauralX/compare/7e3dd1b...129edd6

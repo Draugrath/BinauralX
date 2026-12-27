@@ -208,7 +208,15 @@ namespace Menu
 			if (ui::IsItemDeactivatedAfterEdit()) {
 				settings.Save();
 			}
-			Tooltip("Steam Audio's volume correction factor for the HRTF data. 1.3 is the default (about 2 dB louder than 1.0); 1.0 uses the HRTF data without any change, 0.5 makes binaural sounds about 6 dB quieter and 2.0 about 6 dB louder. 0.0 is silent.");
+			Tooltip("Volume of 3D sounds (voices, creatures, footsteps of others) and their echo. Steam Audio's volume correction factor for the HRTF data. 1.3 is the default (about 2 dB louder than 1.0); 1.0 uses the HRTF data without any change, 0.5 makes binaural sounds about 6 dB quieter and 2.0 about 6 dB louder. 0.0 is silent.\n\nThe echo of 3D sounds changes by the same amount; at 1.3 it is as in the game.");
+			float other = settings.otherVolume;
+			if (Slider("Other sounds volume", "##Other sounds volume", other, Settings::kMaxOtherVolume)) {
+				settings.otherVolume = std::clamp(std::round(other * 100.0f) / 100.0f, 0.0f, Settings::kMaxOtherVolume);
+			}
+			if (ui::IsItemDeactivatedAfterEdit()) {
+				settings.Save();
+			}
+			Tooltip("Volume of all other sounds and their echo: sounds that are not placed in 3D, like your own footsteps, wind and room tone, menus and music.\n\n1.0 is the default (as in the game), 0.5 is about 6 dB quieter, 2.0 about 6 dB louder. 0.0 is silent.\n\nUse it with the HRTF volume to balance 3D sounds against everything else.");
 			float distance = settings.distanceEffect;
 			if (Slider("Voice distance fade", "##Voice distance fade", distance, 1.0f)) {
 				settings.distanceEffect = std::clamp(std::round(distance * 100.0f) / 100.0f, 0.0f, 1.0f);
