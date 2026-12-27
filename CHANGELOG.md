@@ -7,6 +7,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 - The HRTF "SADIE II Database, subject D2 (KEMAR mannequin)".
+- "Virtual Surround" (`bVirtualSurround`, off by default): Steam Audio's 5.1 virtual surround for the sounds that have no HRTF
+  (wind and room tone, your own footsteps and other 2D sounds), with the loudness of each sound matched to normal stereo.
+  Music, UI, 3D sounds and the echo are unchanged.
 - Loudness calibration of each head: a fixed gain (the same for every direction) so 3D sounds are as loud as in the game at
   Volume 1.0. Always on, no setting. A custom SOFA file keeps its own level.
 

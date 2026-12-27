@@ -42,12 +42,19 @@ namespace Binaural
 		constexpr std::array<float, Settings::kHrtfCount>       kCalibrationGainRms{ 0.99f, 3.07f, 3.87f };
 		constexpr std::array<float, Settings::kHrtfCount>       kCalibrationGainRaw{ -0.42f, 2.44f, 3.39f };
 
+		constexpr std::uint32_t                         kCentre = 2, kLfe = 3;
+		constexpr std::array<std::uint32_t, 5>          kSpeakers{ 0, 1, 2, 4, 5 };
+		constexpr float                                 kLfeIntoCentre = kFoldLfe / kFoldCentre;
+		constexpr std::array<std::array<float, 2>, 5>   kSpeakerFold{ { { kFoldFront, 0.0f }, { 0.0f, kFoldFront }, { kFoldCentre, kFoldCentre }, { kFoldRearSame, kFoldRearOther }, { kFoldRearOther, kFoldRearSame } } };
+
 		struct Hrtf
 		{
 			std::uint32_t              rate, frames;
 			std::atomic<IPLHRTF>       handle;
 			std::atomic<std::uint32_t> users{ 0 };
 			std::string                file;
+			std::array<std::array<std::atomic<float>, 5>, 5> cross{};
+			std::atomic<float>         volume{ 0.0f };
 		};
 
 		struct Library
@@ -61,7 +68,7 @@ namespace Binaural
 		Library& g_library = *new Library();
 		std::atomic<bool> g_hrtfFailed{ false };
 
-		std::atomic<std::uint64_t> g_binauralFrames{ 0 }, g_passFrames{ 0 }, g_locks{ 0 }, g_badLocks{ 0 }, g_ticks{ 0 }, g_passTicks{ 0 };
+		std::atomic<std::uint64_t> g_binauralFrames{ 0 }, g_passFrames{ 0 }, g_surroundFrames{ 0 }, g_locks{ 0 }, g_badLocks{ 0 }, g_ticks{ 0 }, g_passTicks{ 0 };
 		std::atomic<std::uint64_t> g_brokenInput{ 0 }, g_brokenHrtf{ 0 }, g_brokenOutput{ 0 }, g_loudSamples{ 0 }, g_slowPasses{ 0 };
 		std::atomic<float>         g_peak{ 0.0f }, g_slowestMs{ 0.0f }, g_passMs{ 0.0f };
 		std::atomic<float>         g_mixPeakLeft{ 0.0f }, g_mixPeakRight{ 0.0f };
@@ -135,21 +142,78 @@ namespace Binaural
 			return std::pow(10.0f, db / 20.0f);
 		}
 
-		IPLHRTF BuildHrtf(std::uint32_t a_rate, std::uint32_t a_frames, std::vector<char>& a_sofa)
+		IPLVirtualSurroundEffect CreateSurround(IPLHRTF a_hrtf, std::uint32_t a_rate, std::uint32_t a_frames)
 		{
+			IPLAudioSettings                 audio{ static_cast<IPLint32>(a_rate), static_cast<IPLint32>(a_frames) };
+			IPLVirtualSurroundEffectSettings settings{};
+			settings.speakerLayout.type = IPL_SPEAKERLAYOUTTYPE_SURROUND_5_1;
+			settings.hrtf = a_hrtf;
+			IPLVirtualSurroundEffect effect{ nullptr };
+			return iplVirtualSurroundEffectCreate(g_context, &audio, &settings, &effect) == IPL_STATUS_SUCCESS ? effect : nullptr;
+		}
+
+		void MeasureSpeakers(Hrtf& a_hrtf, IPLHRTF a_handle, float a_volume)
+		{
+			constexpr std::size_t kLength = 8192;
+			const std::size_t     blocks = (kLength + a_hrtf.frames - 1) / a_hrtf.frames, length = blocks * a_hrtf.frames;
+			std::vector<float>    pink(length, 0.0f);
+			double                b0 = 0.0, b1 = 0.0, b2 = 0.0, power = 0.0;
+			for (std::size_t i = 0; i < length / 2; ++i) {
+				const double white = i == 0 ? 1.0 : 0.0;
+				b0 = 0.99765 * b0 + white * 0.0990460;
+				b1 = 0.96300 * b1 + white * 0.2965164;
+				b2 = 0.57000 * b2 + white * 1.0526913;
+				pink[i] = static_cast<float>(b0 + b1 + b2 + white * 0.1848);
+				power += static_cast<double>(pink[i]) * pink[i];
+			}
+			auto effect = a_volume > 1e-6f ? CreateSurround(a_handle, a_hrtf.rate, a_hrtf.frames) : nullptr;
+			std::array<std::vector<float>, 5> heard;
+			if (effect) {
+				std::vector<float> none(a_hrtf.frames, 0.0f);
+				for (std::size_t k = 0; k < kSpeakers.size(); ++k) {
+					heard[k].assign(length * 2, 0.0f);
+					iplVirtualSurroundEffectReset(effect);
+					for (std::size_t b = 0; b < blocks; ++b) {
+						std::array<float*, kMixChannels> in;
+						in.fill(none.data());
+						in[kSpeakers[k]] = pink.data() + b * a_hrtf.frames;
+						float*                         out[2]{ heard[k].data() + b * a_hrtf.frames, heard[k].data() + length + b * a_hrtf.frames };
+						IPLAudioBuffer                 inBuf{ kMixChannels, static_cast<IPLint32>(a_hrtf.frames), in.data() }, outBuf{ 2, static_cast<IPLint32>(a_hrtf.frames), out };
+						IPLVirtualSurroundEffectParams params{ a_handle };
+						iplVirtualSurroundEffectApply(effect, &params, &inBuf, &outBuf);
+					}
+				}
+				iplVirtualSurroundEffectRelease(&effect);
+			}
+			a_hrtf.volume.store(a_volume, std::memory_order_relaxed);
+			for (std::size_t i = 0; i < kSpeakers.size(); ++i) {
+				for (std::size_t j = 0; j < kSpeakers.size(); ++j) {
+					double sum = 0.0;
+					for (std::size_t t = 0; t < heard[i].size() && t < heard[j].size(); ++t) {
+						sum += static_cast<double>(heard[i][t]) * heard[j][t];
+					}
+					const double cross = sum > 0.0 || sum < 0.0 ? sum / (power * a_volume * a_volume) : 0.0;
+					a_hrtf.cross[i][j].store(static_cast<float>(cross), std::memory_order_relaxed);
+				}
+			}
+		}
+
+		IPLHRTF BuildHrtf(std::uint32_t a_rate, std::uint32_t a_frames, std::vector<char>& a_sofa, float& a_volume)
+		{
+			a_volume = Settings::GetSingleton().volume;
 			IPLAudioSettings audio{ static_cast<IPLint32>(a_rate), static_cast<IPLint32>(a_frames) };
 			IPLHRTFSettings  settings{};
 			settings.type = a_sofa.empty() ? IPL_HRTFTYPE_DEFAULT : IPL_HRTFTYPE_SOFA;
 			settings.sofaData = a_sofa.empty() ? nullptr : reinterpret_cast<const IPLuint8*>(a_sofa.data());
 			settings.sofaDataSize = static_cast<int>(a_sofa.size());
-			settings.volume = Settings::GetSingleton().volume * CalibrationGain(a_sofa.empty());
+			settings.volume = a_volume * CalibrationGain(a_sofa.empty());
 			settings.normType = Settings::GetSingleton().rmsNormalization ? IPL_HRTFNORMTYPE_RMS : IPL_HRTFNORMTYPE_NONE;
 			IPLHRTF    hrtf{ nullptr };
 			const auto err = iplHRTFCreate(g_context, &audio, &settings, &hrtf);
 			if (err != IPL_STATUS_SUCCESS && !a_sofa.empty()) {
 				logger::error("The SOFA file could not be loaded for {} Hz ({}): Steam Audio's built-in HRTF is used", a_rate, static_cast<int>(err));
 				a_sofa.clear();
-				return BuildHrtf(a_rate, a_frames, a_sofa);
+				return BuildHrtf(a_rate, a_frames, a_sofa, a_volume);
 			}
 			if (err != IPL_STATUS_SUCCESS) {
 				logger::error("HRTF for {} Hz, {} frames: iplHRTFCreate failed ({})", a_rate, a_frames, static_cast<int>(err));
@@ -176,9 +240,11 @@ namespace Binaural
 				return it->second;
 			}
 			std::vector<char> builtIn;
-			const auto        handle = BuildHrtf(a_rate, a_frames, builtIn);
+			float             volume{ 0.0f };
+			const auto        handle = BuildHrtf(a_rate, a_frames, builtIn, volume);
 			auto*      hrtf = handle ? new Hrtf{ a_rate, a_frames, handle } : nullptr;
 			if (hrtf) {
+				MeasureSpeakers(*hrtf, handle, volume);
 				logger::info("HRTF ready for {} Hz, {} frames", a_rate, a_frames);
 			}
 			g_library.hrtfs.emplace(key, hrtf);
@@ -214,10 +280,12 @@ namespace Binaural
 				}
 				for (auto* const hrtf : hrtfs) {
 					const auto start = std::chrono::steady_clock::now();
-					const auto next = BuildHrtf(hrtf->rate, hrtf->frames, sofa);
+					float      volume{ 0.0f };
+					const auto next = BuildHrtf(hrtf->rate, hrtf->frames, sofa, volume);
 					if (!next) {
 						continue;
 					}
+					MeasureSpeakers(*hrtf, next, volume);
 					auto previous = hrtf->handle.exchange(next);
 					if (hrtf->file != file) {
 						hrtf->file = file;
@@ -238,8 +306,10 @@ namespace Binaural
 
 		struct Direction
 		{
-			float    x, y, z;
-			bool     on;
+			float                 x, y, z;
+			bool                  on;
+			bool                  surround{ false };
+			std::array<float, 12> levels{};
 		};
 	}
 
@@ -340,6 +410,7 @@ namespace Binaural
 				iplBinauralEffectReset(effect);
 			}
 			wasOn = false;
+			LeaveSurround();
 		}
 		virtual HRESULT __stdcall LockForProcess(std::uint32_t a_inCount, const LockBuffer* a_in, std::uint32_t a_outCount, const LockBuffer* a_out)
 		{
@@ -350,6 +421,10 @@ namespace Binaural
 				in->nSamplesPerSec == out->nSamplesPerSec && a_in->maxFrames > 0) {
 				const auto rate = in->nSamplesPerSec;
 				frames = a_in->maxFrames;
+				if (auto old = around.load(); old && (rate != aroundRate || frames != aroundFrames)) {
+					around = nullptr;
+					iplVirtualSurroundEffectRelease(&old);
+				}
 				if (auto* const hrtf = HrtfFor(rate, frames)) {
 					if (effect && (rate != effectRate || frames != effectFrames)) {
 						iplBinauralEffectRelease(&effect);
@@ -385,6 +460,7 @@ namespace Binaural
 					out ? out->nChannels : 0, a_inCount && a_in ? a_in->maxFrames : 0, working ? "binaural ready" : "passed through");
 			}
 			wasOn = false;
+			wasAround = false;
 			return S_OK;
 		}
 		virtual void __stdcall UnlockForProcess() {}
@@ -407,6 +483,15 @@ namespace Binaural
 			plainGain = target;
 			quiet = silentIn;
 			const auto gainAt = [&](std::uint32_t a_frame) { return from + (target - from) * static_cast<float>(a_frame + 1) / static_cast<float>(n); };
+			if (d.surround) {
+				if (wasOn && effect) {
+					iplBinauralEffectReset(effect);
+				}
+				wasOn = false;
+				ProcessSurround(d, src, dst, n, silentIn, from, target, a_out->flags);
+				return;
+			}
+			LeaveSurround();
 			if (!run) {
 				if (wasOn && effect) {
 					iplBinauralEffectReset(effect);
@@ -501,6 +586,40 @@ namespace Binaural
 			slot.store(next, std::memory_order_release);
 		}
 
+		bool SetSurround(const float* a_matrix)
+		{
+			if (!working || !current) {
+				return false;
+			}
+			for (std::uint32_t i = 0; i < kMixChannels * layout.in; ++i) {
+				if (!std::isfinite(a_matrix[i])) {
+					return false;
+				}
+			}
+			if (!around.load()) {
+				current->users.fetch_add(1);
+				const auto made = CreateSurround(current->handle.load(), effectRate, effectFrames);
+				current->users.fetch_sub(1);
+				if (!made) {
+					return false;
+				}
+				aroundRate = effectRate;
+				aroundFrames = effectFrames;
+				bed.assign(static_cast<std::size_t>(kMixChannels) * effectFrames, 0.0f);
+				around = made;
+			}
+			const int next = 1 - slot.load(std::memory_order_relaxed);
+			Direction d{ 0.0f, 0.0f, -1.0f, false, true };
+			for (std::uint32_t c = 0; c < kMixChannels; ++c) {
+				for (std::uint32_t s = 0; s < layout.in; ++s) {
+					d.levels[c * 2 + s] = a_matrix[c * layout.in + s];
+				}
+			}
+			slots[next] = d;
+			slot.store(next, std::memory_order_release);
+			return true;
+		}
+
 		Level Take() { return { peak.exchange(0.0f, std::memory_order_relaxed), broken.exchange(0, std::memory_order_relaxed) }; }
 
 	private:
@@ -509,6 +628,184 @@ namespace Binaural
 			if (effect) {
 				iplBinauralEffectRelease(&effect);
 			}
+			if (auto old = around.exchange(nullptr)) {
+				iplVirtualSurroundEffectRelease(&old);
+			}
+		}
+
+		using Speakers = std::array<std::array<float, 2>, 5>;
+		static constexpr double kTrustSeconds = 0.05, kFollowSeconds = 2.0;
+
+		void LeaveSurround()
+		{
+			if (const auto now = around.load(); wasAround && now) {
+				iplVirtualSurroundEffectReset(now);
+			}
+			wasAround = false;
+		}
+
+		float SurroundLevel(const Speakers& a_speakers) const
+		{
+			const std::uint32_t                 in = layout.in;
+			std::array<std::array<double, 2>, 2> alike{ { { 1.0, 0.0 }, { 0.0, 1.0 } } };
+			if (in == 2 && alikeLeft + alikeRight > 0.0) {
+				alike = { { { alikeLeft, alikeBoth }, { alikeBoth, alikeRight } } };
+			}
+			double plainPower = 0.0, surroundPower = 0.0;
+			for (std::uint32_t s = 0; s < in; ++s) {
+				for (std::uint32_t t = 0; t < in; ++t) {
+					for (std::size_t ear = 0; ear < 2; ++ear) {
+						double one = 0.0, two = 0.0;
+						for (std::size_t k = 0; k < kSpeakers.size(); ++k) {
+							one += static_cast<double>(a_speakers[k][s]) * kSpeakerFold[k][ear];
+							two += static_cast<double>(a_speakers[k][t]) * kSpeakerFold[k][ear];
+						}
+						plainPower += alike[s][t] * one * two;
+					}
+					for (std::size_t i = 0; i < kSpeakers.size(); ++i) {
+						for (std::size_t j = 0; j < kSpeakers.size(); ++j) {
+							surroundPower += alike[s][t] * a_speakers[i][s] * a_speakers[j][t] * current->cross[i][j].load(std::memory_order_relaxed);
+						}
+					}
+				}
+			}
+			const double level = plainPower > 0.0 && surroundPower > plainPower * 1e-6 ? std::sqrt(plainPower / surroundPower) : 0.0;
+			return static_cast<float>(level / kFoldFront);
+		}
+
+		void ProcessSurround(const Direction& a_d, const float* a_src, float* a_dst, std::uint32_t a_frames, bool a_silent, float a_from, float a_to, std::uint32_t& a_flags)
+		{
+			const std::uint32_t in = layout.in;
+			const auto&         settings = Settings::GetSingleton();
+			const auto          now = around.load(std::memory_order_acquire);
+			const bool          run = now && working && a_frames == aroundFrames && settings.enabled && settings.virtualSurround;
+			Speakers            speakers{};
+			for (std::size_t k = 0; k < kSpeakers.size(); ++k) {
+				for (std::uint32_t s = 0; s < in; ++s) {
+					speakers[k][s] = a_d.levels[kSpeakers[k] * 2 + s] + (kSpeakers[k] == kCentre ? a_d.levels[kLfe * 2 + s] * kLfeIntoCentre : 0.0f);
+				}
+			}
+			if (!run) {
+				LeaveSurround();
+			}
+			if (a_silent && !(run && wasAround && aroundTail)) {
+				a_flags = kSilent;
+				return;
+			}
+			const float top = a_silent ? 0.0f : Peak(a_src, static_cast<std::size_t>(a_frames) * in);
+			if (!std::isfinite(top)) {
+				broken.fetch_add(1, std::memory_order_relaxed);
+				g_brokenInput.fetch_add(1, std::memory_order_relaxed);
+			}
+			const float step = 1.0f / static_cast<float>(a_frames);
+			for (std::uint32_t i = 0; i < a_frames; ++i) {
+				const float gain = a_from + (a_to - a_from) * static_cast<float>(i + 1) * step;
+				for (std::uint32_t s = 0; s < in; ++s) {
+					a_dst[i * layout.out + layout.plain + s] = a_silent ? 0.0f : a_src[i * in + s] * gain;
+				}
+			}
+			std::array<std::array<float, 2>, 2> fold{};
+			for (std::size_t k = 0; k < kSpeakers.size(); ++k) {
+				for (std::uint32_t s = 0; s < in; ++s) {
+					fold[0][s] += speakers[k][s] * kSpeakerFold[k][0] / kFoldFront;
+					fold[1][s] += speakers[k][s] * kSpeakerFold[k][1] / kFoldFront;
+				}
+			}
+			if (!run) {
+				for (std::uint32_t i = 0; i < a_frames; ++i) {
+					const float* const plain = a_dst + i * layout.out + layout.plain;
+					const float        l = plain[0] * fold[0][0] + (in == 2 ? plain[1] * fold[0][1] : 0.0f);
+					const float        r = plain[0] * fold[1][0] + (in == 2 ? plain[1] * fold[1][1] : 0.0f);
+					a_dst[i * layout.out + layout.left] = l;
+					a_dst[i * layout.out + layout.right] = r;
+				}
+				if (std::isfinite(top)) {
+					Raise(peak, top * (std::max)(a_from, a_to));
+				}
+				a_flags = kValid;
+				g_plainNow.fetch_add(1, std::memory_order_relaxed);
+				g_passFrames.fetch_add(a_frames, std::memory_order_relaxed);
+				return;
+			}
+			if (!wasAround) {
+				alikeLeft = alikeRight = alikeBoth = 0.0;
+				plainEnergy = surroundEnergy = heardSeconds = 0.0;
+			}
+			if (in == 2 && !a_silent && std::isfinite(top)) {
+				const double keep = std::exp(-static_cast<double>(a_frames) / aroundRate);
+				alikeLeft *= keep, alikeRight *= keep, alikeBoth *= keep;
+				for (std::uint32_t i = 0; i < a_frames; ++i) {
+					const double l = a_src[i * 2], r = a_src[i * 2 + 1];
+					alikeLeft += l * l, alikeRight += r * r, alikeBoth += l * r;
+				}
+			}
+			const double share = heardSeconds > 0.0 ? kTrustSeconds / heardSeconds : 0.0;
+			const float  correction = plainEnergy > 0.0 && surroundEnergy > 0.0 ?
+			                              static_cast<float>(std::clamp(std::sqrt(plainEnergy * (1.0 + share) / (surroundEnergy + share * plainEnergy)), 0.5, 2.0)) :
+			                              1.0f;
+			const float level = SurroundLevel(speakers) * correction;
+			for (auto& speaker : speakers) {
+				for (auto& value : speaker) {
+					value *= level;
+				}
+			}
+			if (!wasAround) {
+				iplVirtualSurroundEffectReset(now);
+				last = speakers;
+			}
+			std::array<float*, kMixChannels> inData;
+			for (std::uint32_t c = 0; c < kMixChannels; ++c) {
+				inData[c] = bed.data() + static_cast<std::size_t>(c) * a_frames;
+			}
+			for (std::size_t k = 0; k < kSpeakers.size(); ++k) {
+				float* const channel = inData[kSpeakers[k]];
+				for (std::uint32_t i = 0; i < a_frames; ++i) {
+					const float at = static_cast<float>(i + 1) * step;
+					float       sum = 0.0f;
+					for (std::uint32_t s = 0; s < in && !a_silent; ++s) {
+						sum += a_src[i * in + s] * (last[k][s] + (speakers[k][s] - last[k][s]) * at);
+					}
+					channel[i] = sum;
+				}
+			}
+			last = speakers;
+			float*                         outData[2]{ left.data(), right.data() };
+			IPLAudioBuffer                 inBuf{ kMixChannels, static_cast<IPLint32>(a_frames), inData.data() }, outBuf{ 2, static_cast<IPLint32>(a_frames), outData };
+			IPLVirtualSurroundEffectParams params{};
+			current->users.fetch_add(1);
+			params.hrtf = current->handle.load();
+			aroundTail = iplVirtualSurroundEffectApply(now, &params, &inBuf, &outBuf) == IPL_AUDIOEFFECTSTATE_TAILREMAINING;
+			current->users.fetch_sub(1);
+			wasAround = true;
+			double heard = 0.0, plainNow = 0.0;
+			for (std::uint32_t i = 0; i < a_frames; ++i) {
+				a_dst[i * layout.out + layout.left] = left[i];
+				a_dst[i * layout.out + layout.right] = right[i];
+				heard += static_cast<double>(left[i]) * left[i] + static_cast<double>(right[i]) * right[i];
+				for (std::uint32_t ear = 0; ear < 2 && !a_silent; ++ear) {
+					const float value = a_src[i * in] * fold[ear][0] + (in == 2 ? a_src[i * 2 + 1] * fold[ear][1] : 0.0f);
+					plainNow += static_cast<double>(value) * value;
+				}
+			}
+			const double volume = current->volume.load(std::memory_order_relaxed);
+			if (volume > 1e-6 && std::isfinite(heard) && std::isfinite(plainNow)) {
+				const double seconds = static_cast<double>(a_frames) / aroundRate, keep = std::exp(-seconds / kFollowSeconds);
+				plainEnergy = plainEnergy * keep + plainNow;
+				surroundEnergy = surroundEnergy * keep + heard / (static_cast<double>(correction) * correction * volume * volume);
+				heardSeconds = heardSeconds * keep + (a_silent ? 0.0 : seconds);
+			}
+			const float topLeft = Peak(left.data(), a_frames), topRight = Peak(right.data(), a_frames);
+			if (std::isfinite(topLeft) && std::isfinite(topRight)) {
+				Raise(peak, (std::max)(topLeft, topRight));
+			} else {
+				broken.fetch_add(1, std::memory_order_relaxed);
+				g_brokenHrtf.fetch_add(1, std::memory_order_relaxed);
+			}
+			a_flags = kValid;
+			if (!a_silent) {
+				g_plainNow.fetch_add(1, std::memory_order_relaxed);
+			}
+			g_surroundFrames.fetch_add(a_frames, std::memory_order_relaxed);
 		}
 
 		std::atomic<ULONG> refs{ 1 };
@@ -522,6 +819,13 @@ namespace Binaural
 		IPLBinauralEffect  effect{ nullptr };
 		Hrtf*              current{ nullptr };
 		std::vector<float> left, right, zero, mixed;
+		std::atomic<IPLVirtualSurroundEffect> around{ nullptr };
+		std::uint32_t      aroundRate{ 0 }, aroundFrames{ 0 };
+		bool               wasAround{ false }, aroundTail{ false };
+		std::vector<float> bed;
+		Speakers           last{};
+		double             alikeLeft{ 0.0 }, alikeRight{ 0.0 }, alikeBoth{ 0.0 };
+		double             plainEnergy{ 0.0 }, surroundEnergy{ 0.0 }, heardSeconds{ 0.0 };
 		Direction          slots[2]{ { 0.0f, 0.0f, -1.0f, false }, { 0.0f, 0.0f, -1.0f, false } };
 		std::atomic<int>   slot{ 0 };
 		std::atomic<float> peak{ 0.0f };
@@ -777,6 +1081,7 @@ namespace Binaural
 			a_effect->Set(a_on, a_x, a_y, a_z);
 		}
 	}
+	bool SetSurround(Effect* a_effect, const float* a_matrix) { return a_effect && a_effect->SetSurround(a_matrix); }
 	void Release(Effect* a_effect)
 	{
 		if (a_effect) {
@@ -792,7 +1097,7 @@ namespace Binaural
 
 	Counters TakeCounters()
 	{
-		return { g_binauralFrames.exchange(0), g_passFrames.exchange(0), g_locks.load(), g_badLocks.load(), static_cast<double>(g_ticks.exchange(0)) * 1000.0 / TicksPerSecond() };
+		return { g_binauralFrames.exchange(0), g_passFrames.exchange(0), g_surroundFrames.exchange(0), g_locks.load(), g_badLocks.load(), static_cast<double>(g_ticks.exchange(0)) * 1000.0 / TicksPerSecond() };
 	}
 
 	Mix TakeMix()
