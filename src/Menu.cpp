@@ -241,13 +241,11 @@ namespace Menu
 			auto& settings = Settings::GetSingleton();
 			bool  log = settings.log;
 			ui::SeparatorText("Log");
-			if (ui::Checkbox("Log CPU use and sounds", &log)) {
+			if (ui::Checkbox("Log every 10s", &log)) {
 				settings.log = log;
 				settings.Save();
 			}
-			ui::PushTextWrapPos(0.0f);
-			ui::TextUnformatted("Writes a summary to the log every 10 seconds (binaural audio time, sounds processed and CPU use). Problems and conflicts (broken or too loud sounds, slow processing, another HRTF mod installed) are always written to the log, even when this is off.");
-			ui::PopTextWrapPos();
+			Tooltip("Writes a summary to the log every 10 seconds (binaural audio time, sounds processed and CPU use).");
 		}
 
 		void __stdcall Render()
