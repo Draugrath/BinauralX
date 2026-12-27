@@ -98,7 +98,7 @@ namespace Menu
 		void RenderHrtfs()
 		{
 			auto& settings = Settings::GetSingleton();
-			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in (CIPIC HRTF Database, subject 124, real person)", "SADIE II Database, subject D1 (KU100 dummy head)", "SADIE II Database, subject H12 (real person)", "BinauralX balanced (made from SADIE II D1, left and right equal)" };
+			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in (CIPIC HRTF Database, subject 124, real person)", "SADIE II Database, subject D1 (KU100 dummy head)", "OpenAL Soft D1 (SADIE II D1, left and right mirrored)" };
 			ui::TextUnformatted("HRTF");
 			static std::vector<std::string> files;
 			static bool                     open = false;
@@ -131,7 +131,7 @@ namespace Menu
 			} else {
 				open = false;
 			}
-			Tooltip("The head used for the HRTF. CIPIC: Center for Image Processing and Integrated Computing (University of California, Davis). SADIE: Spatial Audio For Domestic Interactive Entertainment (University of York). BinauralX balanced: subject D1 changed so that left and right are equal, with a smoother tone and more accurate timing between heights. Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the volume if the sound is too loud or too quiet.\n\nTo use your own HRTF, put its .sofa file in SKSE/Plugins/BinauralX and choose it in this list.");
+			Tooltip("The head used for the HRTF. CIPIC: Center for Image Processing and Integrated Computing (University of California, Davis). SADIE: Spatial Audio For Domestic Interactive Entertainment (University of York). OpenAL Soft D1: the version of subject D1 used by OpenAL Soft, with one ear mirrored so that left and right are equal. Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the volume if the sound is too loud or too quiet.\n\nTo use your own HRTF, put its .sofa file in SKSE/Plugins/BinauralX and choose it in this list.");
 			if (Binaural::HrtfFailed()) {
 				ui::PushTextWrapPos(0.0f);
 				ui::TextColored(kOrange, "%s", "This HRTF could not be loaded, so Steam Audio's built-in one is used. See BinauralX.log.");

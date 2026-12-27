@@ -12,7 +12,7 @@ public:
 	}
 
 	static constexpr const char* kPath = "Data/SKSE/Plugins/BinauralX.ini";
-	static constexpr int         kHrtfCount = 4;
+	static constexpr int         kHrtfCount = 3;
 	static constexpr int         kCustomHrtf = kHrtfCount;
 	static constexpr float       kMaxVolume = 2.0f;
 	static constexpr float       kMinScreenDistance = 30.0f;
@@ -111,7 +111,7 @@ public:
 
 	std::atomic<bool>  enabled{ true };
 	std::atomic<bool>  log{ false };
-	std::atomic<int>   hrtf{ 3 };
+	std::atomic<int>   hrtf{ 0 };
 	std::atomic<bool>  rmsNormalization{ true };
 	std::atomic<float> volume{ 1.0f };
 	std::atomic<float> distanceEffect{ 0.2f };
