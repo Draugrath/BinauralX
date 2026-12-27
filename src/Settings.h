@@ -106,7 +106,7 @@ public:
 
 	std::atomic<bool>  enabled{ true };
 	std::atomic<bool>  log{ false };
-	std::atomic<int>   hrtf{ 2 };
+	std::atomic<int>   hrtf{ 0 };
 	std::atomic<bool>  rmsNormalization{ true };
 	std::atomic<float> volume{ 1.0f };
 	std::atomic<bool>  perspectiveCorrection{ false };
