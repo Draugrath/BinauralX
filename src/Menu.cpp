@@ -199,6 +199,14 @@ namespace Menu
 				settings.Save();
 			}
 			Tooltip("Root-mean-square normalization: normalizes the HRTF volume to ensure similar volume from all directions, based on the root-mean-square value of each HRTF.");
+			ui::SameLine();
+			bool calibration = settings.hrtfCalibration;
+			if (ui::Checkbox("HRTF Calibration", &calibration)) {
+				settings.hrtfCalibration = calibration;
+				Binaural::RebuildHrtfs();
+				settings.Save();
+			}
+			Tooltip("Calibrates the loudness of each HRTF so 3D sounds are as loud as in the game at Volume 1.0, with a fixed gain for each head (the same for every direction, so direction is not changed). A custom SOFA file keeps its own level.");
 			RenderHrtfs();
 			float volume = settings.volume;
 			if (Slider("Volume", "##Volume", volume, Settings::kMaxVolume)) {
@@ -208,7 +216,7 @@ namespace Menu
 			if (ui::IsItemDeactivatedAfterEdit()) {
 				settings.Save();
 			}
-			Tooltip("Volume of all sounds and their echo: 3D sounds (voices, creatures, footsteps of others) and all other sounds (your own footsteps, wind and room tone, menus, music).\n\n1.0 is the default, 0.5 is about 6 dB quieter, 2.0 about 6 dB louder, 5.0 (maximum) about 14 dB louder. 0.0 is silent.\n\nAt 1.0, 3D sounds use Steam Audio's HRTF data without any change; all other sounds and the echo are as in the game.");
+			Tooltip("Volume of all sounds and their echo: 3D sounds (voices, creatures, footsteps of others) and all other sounds (your own footsteps, wind and room tone, menus, music).\n\n1.0 is the default, 0.5 is about 6 dB quieter, 2.0 about 6 dB louder, 5.0 (maximum) about 14 dB louder. 0.0 is silent.\n\nAt 1.0, all other sounds and the echo are as in the game; 3D sounds are as loud as in the game with HRTF Calibration on, or use Steam Audio's HRTF data without any change with it off.");
 			RenderPerspective();
 		}
 

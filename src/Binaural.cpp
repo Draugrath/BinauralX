@@ -39,6 +39,8 @@ namespace Binaural
 		std::filesystem::path g_folder;
 
 		constexpr std::array<const char*, Settings::kHrtfCount> kSofaFiles{ "", "sadie_d1.sofa", "sadie_d1_balanced.sofa" };
+		constexpr std::array<float, Settings::kHrtfCount>       kCalibrationGainRms{ 0.99f, 3.07f, 2.93f };
+		constexpr std::array<float, Settings::kHrtfCount>       kCalibrationGainRaw{ -0.42f, 2.44f, 2.24f };
 
 		struct Hrtf
 		{
@@ -122,6 +124,17 @@ namespace Binaural
 			return data;
 		}
 
+		float CalibrationGain(bool a_builtIn)
+		{
+			const auto& settings = Settings::GetSingleton();
+			const int   head = a_builtIn ? 0 : settings.hrtf.load();
+			if (!settings.hrtfCalibration || head >= Settings::kHrtfCount) {
+				return 1.0f;
+			}
+			const float db = (settings.rmsNormalization ? kCalibrationGainRms : kCalibrationGainRaw)[head];
+			return std::pow(10.0f, db / 20.0f);
+		}
+
 		IPLHRTF BuildHrtf(std::uint32_t a_rate, std::uint32_t a_frames, std::vector<char>& a_sofa)
 		{
 			IPLAudioSettings audio{ static_cast<IPLint32>(a_rate), static_cast<IPLint32>(a_frames) };
@@ -129,7 +142,7 @@ namespace Binaural
 			settings.type = a_sofa.empty() ? IPL_HRTFTYPE_DEFAULT : IPL_HRTFTYPE_SOFA;
 			settings.sofaData = a_sofa.empty() ? nullptr : reinterpret_cast<const IPLuint8*>(a_sofa.data());
 			settings.sofaDataSize = static_cast<int>(a_sofa.size());
-			settings.volume = Settings::GetSingleton().volume;
+			settings.volume = Settings::GetSingleton().volume * CalibrationGain(a_sofa.empty());
 			settings.normType = Settings::GetSingleton().rmsNormalization ? IPL_HRTFNORMTYPE_RMS : IPL_HRTFNORMTYPE_NONE;
 			IPLHRTF    hrtf{ nullptr };
 			const auto err = iplHRTFCreate(g_context, &audio, &settings, &hrtf);

@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [1.2.0] - 2026-12-27
 
+### Added
+- "HRTF Calibration" (`bHRTFCalibration`, on by default): calibrates the loudness of each head with a fixed gain (the same for every
+  direction) so 3D sounds are as loud as in the game at Volume 1.0. A custom SOFA file keeps its own level.
+
 ### Changed
 - The "HRTF volume" slider (`fHRTFVolume`) is replaced by "Volume" (`fVolume`, 0.0 to 5.0, default 1.0): it changes all
   sounds and their echo by the same amount, 3D sounds and all other sounds (your own footsteps, wind and room tone, menus,
