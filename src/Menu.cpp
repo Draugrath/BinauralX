@@ -199,6 +199,13 @@ namespace Menu
 				settings.Save();
 			}
 			Tooltip("Root-mean-square normalization: normalizes the HRTF volume to ensure similar volume from all directions, based on the root-mean-square value of each HRTF.");
+			ui::SameLine();
+			bool reverb = settings.binauralReverb;
+			if (ui::Checkbox("Binaural Reverb", &reverb)) {
+				settings.binauralReverb = reverb;
+				settings.Save();
+			}
+			Tooltip("Plays the game's reverb through two virtual speakers, left and right of you and a little behind (110 degrees), with the HRTF, so the room sound is around you instead of inside your head. The reverb keeps its loudness.");
 			RenderHrtfs();
 			float volume = settings.volume;
 			if (Slider("Volume", "##Volume", volume, Settings::kMaxVolume)) {
@@ -209,6 +216,14 @@ namespace Menu
 				settings.Save();
 			}
 			Tooltip("Adjusts the global volume for both HRTF and Stereo.");
+			float distance = settings.distanceEffect;
+			if (Slider("Voice distance fade", "##Voice distance fade", distance, 1.0f)) {
+				settings.distanceEffect = std::clamp(std::round(distance * 100.0f) / 100.0f, 0.0f, 1.0f);
+			}
+			if (ui::IsItemDeactivatedAfterEdit()) {
+				settings.Save();
+			}
+			Tooltip("Makes NPC and creature voices behind you fade faster with distance. Nothing changes in front of you or at your sides; the effect grows to full strength directly behind you.\n\nAt 1.0, a normal NPC voice directly behind you gets this much quieter than with this setting off:\n5 m: 1 dB (barely noticeable)\n10 m: 5.5 dB (clearly quieter)\n15 m: 12 dB (less than half as loud)\n20 m: 20 dB (about a quarter as loud)\n\nCloser than 3 m nothing changes. 0.5 gives half of these dB values. 0.2 is the default, 0.0 is off.");
 			RenderPerspective();
 		}
 

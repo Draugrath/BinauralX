@@ -32,6 +32,9 @@ namespace Binaural
 		constexpr GUID          kIXAPO{ 0xA90BC001, 0xE897, 0xE897, { 0x55, 0xE4, 0x9E, 0x47, 0x00, 0x00, 0x00, 0x00 } };
 		constexpr GUID          kClsid{ 0x3f8c2d61, 0x4b7a, 0x4e19, { 0x8d, 0x52, 0x71, 0xa9, 0x0e, 0x3b, 0xc4, 0x27 } };
 		constexpr GUID          kFoldClsid{ 0x3f8c2d63, 0x4b7a, 0x4e19, { 0x8d, 0x52, 0x71, 0xa9, 0x0e, 0x3b, 0xc4, 0x27 } };
+		constexpr GUID          kReverbClsid{ 0x3f8c2d64, 0x4b7a, 0x4e19, { 0x8d, 0x52, 0x71, 0xa9, 0x0e, 0x3b, 0xc4, 0x27 } };
+		constexpr float         kSpeakerSide = 0.93969262f, kSpeakerBack = 0.34202014f;
+		constexpr double        kMatchSeconds = 2.0;
 		constexpr std::uint32_t kMixChannels = 6;
 		constexpr float         kFoldFront = 81.0f / 275.0f, kFoldCentre = 229.0f / 1100.0f, kFoldLfe = 1.0f / 11.0f, kFoldRearSame = 277.0f / 1100.0f, kFoldRearOther = 17.0f / 110.0f;
 
@@ -48,6 +51,7 @@ namespace Binaural
 			std::atomic<IPLHRTF>       handle;
 			std::atomic<std::uint32_t> users{ 0 };
 			std::string                file;
+			std::atomic<float>         reverbGain{ 0.0f };
 		};
 
 		struct Library
@@ -61,6 +65,7 @@ namespace Binaural
 		Library& g_library = *new Library();
 		std::atomic<bool> g_hrtfFailed{ false };
 
+		std::atomic<std::uint64_t> g_reverbFrames{ 0 };
 		std::atomic<std::uint64_t> g_binauralFrames{ 0 }, g_passFrames{ 0 }, g_locks{ 0 }, g_badLocks{ 0 }, g_ticks{ 0 }, g_passTicks{ 0 };
 		std::atomic<std::uint64_t> g_brokenInput{ 0 }, g_brokenHrtf{ 0 }, g_brokenOutput{ 0 }, g_loudSamples{ 0 }, g_slowPasses{ 0 };
 		std::atomic<float>         g_peak{ 0.0f }, g_slowestMs{ 0.0f }, g_passMs{ 0.0f };
@@ -158,6 +163,47 @@ namespace Binaural
 			return hrtf;
 		}
 
+		float MeasureReverb(IPLHRTF a_hrtf, std::uint32_t a_rate, std::uint32_t a_frames)
+		{
+			constexpr std::size_t kLength = 8192;
+			const std::size_t     blocks = (kLength + a_frames - 1) / a_frames, length = blocks * a_frames;
+			std::vector<float>    pink(length, 0.0f), none(a_frames, 0.0f), left(a_frames), right(a_frames);
+			double                b0 = 0.0, b1 = 0.0, b2 = 0.0, power = 0.0, heard = 0.0;
+			for (std::size_t i = 0; i < length / 2; ++i) {
+				const double white = i == 0 ? 1.0 : 0.0;
+				b0 = 0.99765 * b0 + white * 0.0990460;
+				b1 = 0.96300 * b1 + white * 0.2965164;
+				b2 = 0.57000 * b2 + white * 1.0526913;
+				pink[i] = static_cast<float>(b0 + b1 + b2 + white * 0.1848);
+				power += static_cast<double>(pink[i]) * pink[i];
+			}
+			IPLAudioSettings          audio{ static_cast<IPLint32>(a_rate), static_cast<IPLint32>(a_frames) };
+			IPLBinauralEffectSettings settings{ a_hrtf };
+			IPLBinauralEffect         effect{ nullptr };
+			if (!a_hrtf || iplBinauralEffectCreate(g_context, &audio, &settings, &effect) != IPL_STATUS_SUCCESS) {
+				return 0.0f;
+			}
+			for (const float side : { -kSpeakerSide, kSpeakerSide }) {
+				iplBinauralEffectReset(effect);
+				for (std::size_t b = 0; b < blocks; ++b) {
+					float*                  in[1]{ pink.data() + b * a_frames };
+					float*                  out[2]{ left.data(), right.data() };
+					IPLAudioBuffer          inBuf{ 1, static_cast<IPLint32>(a_frames), in }, outBuf{ 2, static_cast<IPLint32>(a_frames), out };
+					IPLBinauralEffectParams params{};
+					params.direction = { side, 0.0f, kSpeakerBack };
+					params.interpolation = IPL_HRTFINTERPOLATION_BILINEAR;
+					params.spatialBlend = 1.0f;
+					params.hrtf = a_hrtf;
+					iplBinauralEffectApply(effect, &params, &inBuf, &outBuf);
+					for (std::uint32_t i = 0; i < a_frames; ++i) {
+						heard += static_cast<double>(left[i]) * left[i] + static_cast<double>(right[i]) * right[i];
+					}
+				}
+			}
+			iplBinauralEffectRelease(&effect);
+			return heard > 0.0 ? static_cast<float>(std::sqrt(2.0 * power / heard)) : 0.0f;
+		}
+
 		void RebuildLoop();
 
 		void WakeBuilder()
@@ -179,6 +225,7 @@ namespace Binaural
 			const auto        handle = BuildHrtf(a_rate, a_frames, builtIn);
 			auto*      hrtf = handle ? new Hrtf{ a_rate, a_frames, handle } : nullptr;
 			if (hrtf) {
+				hrtf->reverbGain.store(MeasureReverb(handle, a_rate, a_frames));
 				logger::info("HRTF ready for {} Hz, {} frames", a_rate, a_frames);
 			}
 			g_library.hrtfs.emplace(key, hrtf);
@@ -218,6 +265,7 @@ namespace Binaural
 					if (!next) {
 						continue;
 					}
+					hrtf->reverbGain.store(MeasureReverb(next, hrtf->rate, hrtf->frames));
 					auto previous = hrtf->handle.exchange(next);
 					if (hrtf->file != file) {
 						hrtf->file = file;
@@ -240,6 +288,7 @@ namespace Binaural
 		{
 			float    x, y, z;
 			bool     on;
+			Distance distance{};
 		};
 	}
 
@@ -340,6 +389,7 @@ namespace Binaural
 				iplBinauralEffectReset(effect);
 			}
 			wasOn = false;
+			distanceOn = false;
 		}
 		virtual HRESULT __stdcall LockForProcess(std::uint32_t a_inCount, const LockBuffer* a_in, std::uint32_t a_outCount, const LockBuffer* a_out)
 		{
@@ -353,6 +403,18 @@ namespace Binaural
 				if (auto* const hrtf = HrtfFor(rate, frames)) {
 					if (effect && (rate != effectRate || frames != effectFrames)) {
 						iplBinauralEffectRelease(&effect);
+					}
+					if (direct && (rate != directRate || frames != directFrames)) {
+						iplDirectEffectRelease(&direct);
+					}
+					if (!direct) {
+						IPLAudioSettings        audio{ static_cast<IPLint32>(rate), static_cast<IPLint32>(frames) };
+						IPLDirectEffectSettings settings{ 1 };
+						if (iplDirectEffectCreate(g_context, &audio, &settings, &direct) != IPL_STATUS_SUCCESS) {
+							direct = nullptr;
+						}
+						directRate = rate;
+						directFrames = frames;
 					}
 					if (!effect) {
 						IPLAudioSettings          audio{ static_cast<IPLint32>(rate), static_cast<IPLint32>(frames) };
@@ -368,6 +430,7 @@ namespace Binaural
 					current = hrtf;
 					left.assign(frames, 0.0f);
 					right.assign(frames, 0.0f);
+					distant.assign(frames, 0.0f);
 					mixed.assign(frames, 0.0f);
 					working = effect != nullptr;
 				}
@@ -385,6 +448,7 @@ namespace Binaural
 					out ? out->nChannels : 0, a_inCount && a_in ? a_in->maxFrames : 0, working ? "binaural ready" : "passed through");
 			}
 			wasOn = false;
+			distanceOn = false;
 			return S_OK;
 		}
 		virtual void __stdcall UnlockForProcess() {}
@@ -412,6 +476,7 @@ namespace Binaural
 					iplBinauralEffectReset(effect);
 				}
 				wasOn = false;
+				distanceOn = false;
 				if (silentIn) {
 					a_out->flags = kSilent;
 					return;
@@ -458,6 +523,21 @@ namespace Binaural
 			float*         outData[2]{ left.data(), right.data() };
 			IPLAudioBuffer inBuf{ 1, static_cast<IPLint32>(n), inData };
 			IPLAudioBuffer outBuf{ 2, static_cast<IPLint32>(n), outData };
+			if (d.distance.on && direct) {
+				if (!distanceOn) {
+					iplDirectEffectReset(direct);
+				}
+				float*                distantData[1]{ distant.data() };
+				IPLAudioBuffer        distantBuf{ 1, static_cast<IPLint32>(n), distantData };
+				IPLDirectEffectParams distance{};
+				distance.flags = IPL_DIRECTEFFECTFLAGS_APPLYDISTANCEATTENUATION;
+				distance.distanceAttenuation = d.distance.gain;
+				iplDirectEffectApply(direct, &distance, &inBuf, &distantBuf);
+				inData[0] = distant.data();
+				distanceOn = true;
+			} else {
+				distanceOn = false;
+			}
 			IPLBinauralEffectParams params{};
 			params.direction = { d.x, d.y, d.z };
 			params.interpolation = IPL_HRTFINTERPOLATION_BILINEAR;
@@ -492,12 +572,12 @@ namespace Binaural
 		virtual std::uint32_t __stdcall CalcInputFrames(std::uint32_t a_frames) { return a_frames; }
 		virtual std::uint32_t __stdcall CalcOutputFrames(std::uint32_t a_frames) { return a_frames; }
 
-		void Set(bool a_on, float a_x, float a_y, float a_z)
+		void Set(bool a_on, float a_x, float a_y, float a_z, const Distance& a_distance)
 		{
 			const int  last = slot.load(std::memory_order_relaxed);
 			const int  next = 1 - last;
-			const bool valid = a_x * a_x + a_y * a_y + a_z * a_z > 0.5f;
-			slots[next] = valid ? Direction{ a_x, a_y, a_z, a_on } : Direction{ slots[last].x, slots[last].y, slots[last].z, a_on };
+			const bool valid = a_x * a_x + a_y * a_y + a_z * a_z > 0.5f && std::isfinite(a_distance.gain);
+			slots[next] = valid ? Direction{ a_x, a_y, a_z, a_on, a_distance } : Direction{ slots[last].x, slots[last].y, slots[last].z, a_on, slots[last].distance };
 			slot.store(next, std::memory_order_release);
 		}
 
@@ -508,6 +588,9 @@ namespace Binaural
 		{
 			if (effect) {
 				iplBinauralEffectRelease(&effect);
+			}
+			if (direct) {
+				iplDirectEffectRelease(&direct);
 			}
 		}
 
@@ -520,12 +603,231 @@ namespace Binaural
 		std::uint32_t      frames{ 0 };
 		std::uint32_t      effectRate{ 0 }, effectFrames{ 0 };
 		IPLBinauralEffect  effect{ nullptr };
+		bool               distanceOn{ false };
+		std::uint32_t      directRate{ 0 }, directFrames{ 0 };
+		IPLDirectEffect    direct{ nullptr };
 		Hrtf*              current{ nullptr };
-		std::vector<float> left, right, zero, mixed;
+		std::vector<float> left, right, zero, distant, mixed;
 		Direction          slots[2]{ { 0.0f, 0.0f, -1.0f, false }, { 0.0f, 0.0f, -1.0f, false } };
 		std::atomic<int>   slot{ 0 };
 		std::atomic<float> peak{ 0.0f };
 		std::atomic<std::uint32_t> broken{ 0 };
+	};
+
+	class Reverb final
+	{
+	public:
+		virtual HRESULT __stdcall QueryInterface(REFIID a_iid, void** a_out)
+		{
+			if (!a_out) {
+				return E_POINTER;
+			}
+			if (std::memcmp(&a_iid, &__uuidof(::IUnknown), sizeof(GUID)) == 0 || std::memcmp(&a_iid, &kIXAPO, sizeof(GUID)) == 0) {
+				*a_out = this;
+				AddRef();
+				return S_OK;
+			}
+			*a_out = nullptr;
+			return E_NOINTERFACE;
+		}
+		virtual ULONG __stdcall AddRef() { return ++refs; }
+		virtual ULONG __stdcall Release()
+		{
+			const auto left = --refs;
+			if (left == 0) {
+				delete this;
+			}
+			return left;
+		}
+		virtual HRESULT __stdcall GetRegistrationProperties(Registration** a_out)
+		{
+			if (!a_out) {
+				return E_POINTER;
+			}
+			auto* r = static_cast<Registration*>(CoTaskMemAlloc(sizeof(Registration)));
+			if (!r) {
+				return E_OUTOFMEMORY;
+			}
+			*r = Registration{};
+			r->clsid = kReverbClsid;
+			wcscpy_s(r->name, L"BinauralX reverb");
+			wcscpy_s(r->copyright, L"Steam Audio (c) Valve Corporation, Apache-2.0");
+			r->major = 1;
+			r->flags = kFlags;
+			r->minIn = r->maxIn = r->minOut = r->maxOut = 1;
+			*a_out = r;
+			return S_OK;
+		}
+		virtual HRESULT __stdcall IsInputFormatSupported(const WAVEFORMATEX*, const WAVEFORMATEX* a_requested, WAVEFORMATEX** a_supported)
+		{
+			if (a_supported) {
+				*a_supported = nullptr;
+			}
+			return a_requested ? S_OK : E_POINTER;
+		}
+		virtual HRESULT __stdcall IsOutputFormatSupported(const WAVEFORMATEX*, const WAVEFORMATEX* a_requested, WAVEFORMATEX** a_supported)
+		{
+			if (a_supported) {
+				*a_supported = nullptr;
+			}
+			return a_requested ? S_OK : E_POINTER;
+		}
+		virtual HRESULT __stdcall Initialize(const void*, std::uint32_t) { return S_OK; }
+		virtual void __stdcall Reset()
+		{
+			ResetEffects();
+			mix = 0.0f;
+		}
+		virtual HRESULT __stdcall LockForProcess(std::uint32_t a_inCount, const LockBuffer* a_in, std::uint32_t a_outCount, const LockBuffer* a_out)
+		{
+			const WAVEFORMATEX* in = a_inCount && a_in ? a_in->format : nullptr;
+			const WAVEFORMATEX* out = a_outCount && a_out ? a_out->format : nullptr;
+			working = false;
+			if (in && out && in->nChannels == 2 && out->nChannels == 2 && in->wBitsPerSample == 32 && out->wBitsPerSample == 32 && in->nSamplesPerSec > 0 && in->nSamplesPerSec == out->nSamplesPerSec &&
+				a_in->maxFrames > 0) {
+				frames = a_in->maxFrames;
+				rate = in->nSamplesPerSec;
+				ReleaseEffects();
+				if (auto* const hrtf = HrtfFor(in->nSamplesPerSec, frames)) {
+					IPLAudioSettings audio{ static_cast<IPLint32>(in->nSamplesPerSec), static_cast<IPLint32>(frames) };
+					hrtf->users.fetch_add(1);
+					IPLBinauralEffectSettings settings{ hrtf->handle.load() };
+					for (auto& effect : effects) {
+						if (iplBinauralEffectCreate(g_context, &audio, &settings, &effect) != IPL_STATUS_SUCCESS) {
+							effect = nullptr;
+						}
+					}
+					hrtf->users.fetch_sub(1);
+					current = hrtf;
+					for (auto& buffer : buffers) {
+						buffer.assign(frames, 0.0f);
+					}
+					working = effects[0] && effects[1];
+				}
+			}
+			logger::info("Reverb effect: in {} ch {} Hz {} bit, out {} ch, {} frames: {}", in ? in->nChannels : 0, in ? in->nSamplesPerSec : 0, in ? in->wBitsPerSample : 0, out ? out->nChannels : 0,
+				a_inCount && a_in ? a_in->maxFrames : 0, working ? "binaural ready" : "passed through");
+			mix = 0.0f;
+			tail = false;
+			return S_OK;
+		}
+		virtual void __stdcall UnlockForProcess() {}
+		virtual void __stdcall Process(std::uint32_t a_inCount, const ProcessBuffer* a_in, std::uint32_t a_outCount, ProcessBuffer* a_out, BOOL a_enabled)
+		{
+			const Timer timer;
+			if (!a_inCount || !a_in || !a_outCount || !a_out || !a_out->buffer) {
+				return;
+			}
+			const std::uint32_t n = a_in->frames;
+			a_out->frames = n;
+			auto* const       dst = static_cast<float*>(a_out->buffer);
+			const auto* const src = static_cast<const float*>(a_in->buffer);
+			const bool        silentIn = a_in->flags == kSilent || !src;
+			const auto&       settings = Settings::GetSingleton();
+			const bool        on = working && a_enabled && n == frames && settings.enabled.load(std::memory_order_relaxed) && settings.binauralReverb.load(std::memory_order_relaxed);
+			const float       from = mix, to = on ? 1.0f : 0.0f;
+			mix = to;
+			if (from == 0.0f && to == 0.0f) {
+				if (tail) {
+					ResetEffects();
+				}
+				if (silentIn) {
+					a_out->flags = kSilent;
+					return;
+				}
+				std::memcpy(dst, src, static_cast<std::size_t>(n) * 2 * sizeof(float));
+				a_out->flags = kValid;
+				return;
+			}
+			if (silentIn && !tail && from == to) {
+				a_out->flags = kSilent;
+				return;
+			}
+			auto& [inLeft, inRight, leftOfLeft, rightOfLeft, leftOfRight, rightOfRight] = buffers;
+			for (std::uint32_t i = 0; i < n; ++i) {
+				inLeft[i] = silentIn ? 0.0f : src[i * 2];
+				inRight[i] = silentIn ? 0.0f : src[i * 2 + 1];
+			}
+			current->users.fetch_add(1);
+			const IPLHRTF hrtf = current->handle.load();
+			const float   gain = current->reverbGain.load(std::memory_order_relaxed);
+			bool          remaining = false;
+			const std::array<std::array<float*, 3>, 2> sides{ { { inLeft.data(), leftOfLeft.data(), rightOfLeft.data() }, { inRight.data(), leftOfRight.data(), rightOfRight.data() } } };
+			for (std::size_t s = 0; s < 2; ++s) {
+				float*                  inData[1]{ sides[s][0] };
+				float*                  outData[2]{ sides[s][1], sides[s][2] };
+				IPLAudioBuffer          inBuf{ 1, static_cast<IPLint32>(n), inData }, outBuf{ 2, static_cast<IPLint32>(n), outData };
+				IPLBinauralEffectParams params{};
+				params.direction = { s == 0 ? -kSpeakerSide : kSpeakerSide, 0.0f, kSpeakerBack };
+				params.interpolation = IPL_HRTFINTERPOLATION_BILINEAR;
+				params.spatialBlend = 1.0f;
+				params.hrtf = hrtf;
+				remaining = iplBinauralEffectApply(effects[s], &params, &inBuf, &outBuf) == IPL_AUDIOEFFECTSTATE_TAILREMAINING || remaining;
+			}
+			current->users.fetch_sub(1);
+			tail = remaining;
+			double heardIn = 0.0, heardOut = 0.0;
+			for (std::uint32_t i = 0; i < n; ++i) {
+				const double l = leftOfLeft[i] + leftOfRight[i], r = rightOfLeft[i] + rightOfRight[i];
+				heardIn += static_cast<double>(inLeft[i]) * inLeft[i] + static_cast<double>(inRight[i]) * inRight[i];
+				heardOut += (l * l + r * r) * gain * gain;
+			}
+			const float before = match;
+			if (std::isfinite(heardIn) && std::isfinite(heardOut) && heardIn > 1e-9 * n) {
+				const double follow = (std::min)(1.0, static_cast<double>(n) / (rate * kMatchSeconds));
+				powerIn += (heardIn - powerIn) * follow;
+				powerOut += (heardOut - powerOut) * follow;
+				if (powerOut > 0.0) {
+					match = static_cast<float>(std::clamp(std::sqrt(powerIn / powerOut), 0.5, 2.0));
+				}
+			}
+			for (std::uint32_t i = 0; i < n; ++i) {
+				const float step = static_cast<float>(i + 1) / static_cast<float>(n);
+				const float wet = from + (to - from) * step;
+				const float level = gain * (before + (match - before) * step);
+				const float left = level * (leftOfLeft[i] + leftOfRight[i]), right = level * (rightOfLeft[i] + rightOfRight[i]);
+				dst[i * 2] = wet * (std::isfinite(left) ? left : 0.0f) + (1.0f - wet) * inLeft[i];
+				dst[i * 2 + 1] = wet * (std::isfinite(right) ? right : 0.0f) + (1.0f - wet) * inRight[i];
+			}
+
+			a_out->flags = kValid;
+			g_reverbFrames.fetch_add(n, std::memory_order_relaxed);
+		}
+		virtual std::uint32_t __stdcall CalcInputFrames(std::uint32_t a_frames) { return a_frames; }
+		virtual std::uint32_t __stdcall CalcOutputFrames(std::uint32_t a_frames) { return a_frames; }
+
+	private:
+		~Reverb() { ReleaseEffects(); }
+
+		void ResetEffects()
+		{
+			for (auto& effect : effects) {
+				if (effect) {
+					iplBinauralEffectReset(effect);
+				}
+			}
+			tail = false;
+		}
+
+		void ReleaseEffects()
+		{
+			for (auto& effect : effects) {
+				if (effect) {
+					iplBinauralEffectRelease(&effect);
+				}
+			}
+		}
+
+		std::atomic<ULONG>                refs{ 1 };
+		bool                              working{ false };
+		bool                              tail{ false };
+		float                             mix{ 0.0f };
+		float                             match{ 1.0f };
+		double                            powerIn{ 0.0 }, powerOut{ 0.0 };
+		std::uint32_t                     frames{ 0 }, rate{ 48000 };
+		std::array<IPLBinauralEffect, 2>  effects{};
+		Hrtf*                             current{ nullptr };
+		std::array<std::vector<float>, 6> buffers;
 	};
 
 	class Fold final
@@ -771,10 +1073,10 @@ namespace Binaural
 	}
 
 	::IUnknown* AsUnknown(Effect* a_effect) { return reinterpret_cast<::IUnknown*>(a_effect); }
-	void        SetDirection(Effect* a_effect, bool a_on, float a_x, float a_y, float a_z)
+	void        SetDirection(Effect* a_effect, bool a_on, float a_x, float a_y, float a_z, const Distance& a_distance)
 	{
 		if (a_effect) {
-			a_effect->Set(a_on, a_x, a_y, a_z);
+			a_effect->Set(a_on, a_x, a_y, a_z, a_distance);
 		}
 	}
 	void Release(Effect* a_effect)
@@ -790,9 +1092,11 @@ namespace Binaural
 		return reinterpret_cast<::IUnknown*>(new Fold(a_deviceChannels < kFrontShare.size() ? 1.0f / kFrontShare[a_deviceChannels] : 1.0f, a_deviceChannels > 2));
 	}
 
+	::IUnknown* CreateReverb() { return reinterpret_cast<::IUnknown*>(new Reverb()); }
+
 	Counters TakeCounters()
 	{
-		return { g_binauralFrames.exchange(0), g_passFrames.exchange(0), g_locks.load(), g_badLocks.load(), static_cast<double>(g_ticks.exchange(0)) * 1000.0 / TicksPerSecond() };
+		return { g_binauralFrames.exchange(0), g_passFrames.exchange(0), g_locks.load(), g_badLocks.load(), static_cast<double>(g_ticks.exchange(0)) * 1000.0 / TicksPerSecond(), g_reverbFrames.exchange(0) };
 	}
 
 	Mix TakeMix()

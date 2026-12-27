@@ -7,6 +7,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 - The HRTF "SADIE II Database, subject D2 (KEMAR mannequin)".
+- Binaural Reverb (`bBinauralReverb`, off by default): the game's reverb is played through two virtual speakers at 110
+  degrees left and right with the HRTF, at the same loudness.
 - Loudness calibration of each head: a fixed gain (the same for every direction) so 3D sounds are as loud as in the game at
   Volume 1.0. Always on, no setting. A custom SOFA file keeps its own level.
 
@@ -19,7 +21,6 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Removed
 - The HRTFs "SADIE II Database, subject H12" and "BinauralX balanced".
-- The "Voice distance fade" slider (`fDistanceEffect`): NPC and creature voices now fade with distance exactly as in the game.
 
 ## [1.1.4] - 2026-12-27
 

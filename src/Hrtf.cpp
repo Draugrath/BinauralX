@@ -64,6 +64,7 @@ namespace Hrtf
 		using CoCreateInstance_t = HRESULT(__stdcall*)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*);
 		using CreateMasteringVoice_t = HRESULT(__stdcall*)(void*, void**, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const void*);
 		using CreateSourceVoice_t = HRESULT(__stdcall*)(void*, void**, const WAVEFORMATEX*, std::uint32_t, float, void*, const void*, const EffectChain*);
+		using CreateSubmixVoice_t = HRESULT(__stdcall*)(void*, void**, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const void*, const EffectChain*);
 		using GetDeviceDetails_t = HRESULT(__stdcall*)(void*, std::uint32_t, void*);
 		using GetPerformanceData_t = void(__stdcall*)(void*, PerformanceData*);
 		using GetVoiceDetails_t = void(__stdcall*)(void*, VoiceDetails*);
@@ -76,6 +77,7 @@ namespace Hrtf
 		constexpr std::size_t   kGetVoiceDetails = 0;
 		constexpr std::size_t   kGetDeviceDetails = 4;
 		constexpr std::size_t   kCreateSourceVoice = 8;
+		constexpr std::size_t   kCreateSubmixVoice = 9;
 		constexpr std::size_t   kCreateMasteringVoice = 10;
 		constexpr std::size_t   kGetPerformanceData = 14;
 		constexpr std::size_t   kSetVolume = 12;
@@ -83,11 +85,15 @@ namespace Hrtf
 		constexpr std::size_t   kDestroyVoice = 18;
 		constexpr double        kFront = 81.0 / 275.0, kCentre = 229.0 / 1100.0, kRearSame = 277.0 / 1100.0, kRearOther = 17.0 / 110.0;
 		constexpr double        kBinauralLevel = 0.70710678118654752;
+		constexpr float         kDistanceStrength = 2.0f;
+		constexpr float         kFadeStart = 210.0f, kFadeFull = 560.0f;
+		constexpr std::uint32_t kFadeSteps = 10;
 		constexpr std::size_t   kGameSoundVoice = 0x128;
 		constexpr std::size_t   kGameSoundDsp = 0x130;
 		constexpr std::size_t   kSuspects = 3;
 		constexpr float         kAudible = 0.001f;
 		constexpr float         kMetresPerUnit = 0.01428f;
+		constexpr std::uint32_t kVoiceCategory = 0x000876BB, kVoiceGeneralCategory = 0x000876BD;
 
 		constexpr GUID kXAudio2{ 0x5a508685, 0xa254, 0x4fba, { 0x9b, 0x82, 0x9a, 0x24, 0xb0, 0x03, 0x06, 0xaf } };
 		constexpr GUID kXAudio2Debug{ 0xdb05ea35, 0x0329, 0x4d4b, { 0xa5, 0x3a, 0x6d, 0xea, 0xd0, 0x3d, 0x38, 0x52 } };
@@ -98,6 +104,7 @@ namespace Hrtf
 		CoCreateInstance_t     g_coCreateInstance{ nullptr };
 		CreateMasteringVoice_t g_createMasteringVoice{ nullptr };
 		CreateSourceVoice_t    g_createSourceVoice{ nullptr };
+		CreateSubmixVoice_t    g_createSubmixVoice{ nullptr };
 		void*                  g_engine{ nullptr };
 		void*                  g_master{ nullptr };
 		std::atomic<bool>      g_active{ false };
@@ -141,6 +148,7 @@ namespace Hrtf
 		{
 			bool               valid;
 			float              x, y, z;
+			Binaural::Distance distance;
 			const void*        voice;
 			Sound              sound;
 		};
@@ -430,9 +438,9 @@ namespace Hrtf
 				live = g_voices.size();
 			}
 			logger::info("Last 10 s: {} 3D calculations, {} binaural updates, {} plain updates, {} directions kept for another sound, {} other sends ({} without destination); voices with the effect {} live, {} made, {} failed; "
-						 "{:.1f} s binaural audio, {:.1f} s passed through; effect locks {} ({} not binaural); effect time {:.1f} ms ({:.3f} % of one core)",
+						 "{:.1f} s binaural audio, {:.1f} s passed through, {:.1f} s binaural reverb; effect locks {} ({} not binaural); effect time {:.1f} ms ({:.3f} % of one core)",
 				g_calcs.exchange(0), g_binauralSets.exchange(0), g_plainSets.exchange(0), g_otherSounds.exchange(0), g_otherSets.exchange(0), g_nullDest.exchange(0), live, g_voicesMade.load(), g_voicesFailed.load(),
-				c.binauralFrames / 48000.0, c.passFrames / 48000.0, c.locks, c.badLocks, c.effectMs, c.effectMs / 100.0);
+				c.binauralFrames / 48000.0, c.passFrames / 48000.0, c.reverbFrames / 48000.0, c.locks, c.badLocks, c.effectMs, c.effectMs / 100.0);
 			const auto mix = Binaural::TakeMix();
 			const auto decibels = [](float a_level) { return 20.0f * std::log10((std::max)(a_level, 1e-6f)); };
 			logger::info("Mix: loudest left {:.1f} dB, right {:.1f} dB; average left {:.1f} dB, right {:.1f} dB; at most {} 3D and {} 2D sounds at once", decibels(mix.peakLeft), decibels(mix.peakRight), decibels(mix.averageLeft),
@@ -448,6 +456,29 @@ namespace Hrtf
 				return;
 			}
 			x /= len, y /= len, z /= len;
+		}
+
+		float GameFade(float a_units, const X3DAUDIO_EMITTER& a_emitter)
+		{
+			const float at = a_emitter.CurveDistanceScaler > 0.0f ? a_units / a_emitter.CurveDistanceScaler : 1.0f;
+			const auto* const curve = a_emitter.pVolumeCurve;
+			if (!curve) {
+				return at > 1.0f ? 1.0f / at : 1.0f;
+			}
+			if (!curve->pPoints || curve->PointCount == 0) {
+				return 1.0f;
+			}
+			const auto* const points = curve->pPoints;
+			if (at <= points[0].Distance) {
+				return points[0].DSPSetting;
+			}
+			for (std::uint32_t i = 1; i < curve->PointCount; ++i) {
+				if (at <= points[i].Distance) {
+					const float span = points[i].Distance - points[i - 1].Distance;
+					return span > 0.0f ? std::lerp(points[i - 1].DSPSetting, points[i].DSPSetting, (at - points[i - 1].Distance) / span) : points[i].DSPSetting;
+				}
+			}
+			return points[curve->PointCount - 1].DSPSetting;
 		}
 
 		std::string_view ClassName(const void* a_object)
@@ -534,6 +565,68 @@ namespace Hrtf
 			it->second.sound = a_sound;
 		}
 
+		bool IsVoiceLine(const DSPSettings* a_dsp)
+		{
+			const auto* const sound = GameSound(a_dsp);
+			if (!sound) {
+				return false;
+			}
+			const auto* const category = reinterpret_cast<const RE::BSGameSound*>(sound)->category;
+			if (!category) {
+				return false;
+			}
+			const auto name = ClassName(category);
+			if (name.starts_with(".?AUNonDialogSubCategory@")) {
+				return true;
+			}
+			if (name != ".?AVBGSSoundCategory@@") {
+				return false;
+			}
+			for (const auto* form = static_cast<const RE::BGSSoundCategory*>(category); form; form = form->parentCategory) {
+				if (form->GetFormID() == kVoiceCategory || form->GetFormID() == kVoiceGeneralCategory) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		float SoftFade(float a_units, const X3DAUDIO_EMITTER& a_emitter, float a_strength)
+		{
+			if (a_units <= kFadeStart) {
+				return 1.0f;
+			}
+			const auto fade = [&](float a_at) { return std::clamp(GameFade(a_at, a_emitter), 0.0f, 1.0f); };
+			const float soft = a_units < kFadeFull ? a_units : kFadeFull;
+			const float step = (soft - kFadeStart) / kFadeSteps;
+			float       gain = 1.0f;
+			float       from = fade(kFadeStart);
+			const auto  add = [&](float a_at, float a_share) {
+				const float to = fade(a_at);
+				if (from > 0.0f) {
+					gain *= std::pow(to / from, a_strength * a_share);
+				}
+				from = to;
+			};
+			for (std::uint32_t i = 0; i < kFadeSteps; ++i) {
+				const float t = (step * (static_cast<float>(i) + 0.5f)) / (kFadeFull - kFadeStart);
+				add(kFadeStart + step * static_cast<float>(i + 1), t * t * (3.0f - 2.0f * t));
+			}
+			if (a_units > kFadeFull) {
+				add(a_units, 1.0f);
+			}
+			return std::clamp(gain, 0.0f, 1.0f);
+		}
+
+		Binaural::Distance DistanceFor(float a_units, const X3DAUDIO_EMITTER& a_emitter, const DSPSettings* a_dsp, float a_behind)
+		{
+			const float behind = a_behind > 0.0f ? (std::min)(a_behind, 1.0f) : 0.0f;
+			const float strength = kDistanceStrength * Settings::GetSingleton().distanceEffect.load(std::memory_order_relaxed) * behind;
+			if (strength <= 0.0f || !IsVoiceLine(a_dsp)) {
+				return {};
+			}
+			return { SoftFade(a_units, a_emitter, strength), true };
+		}
+
 		void CalculateThunk(const void* a_instance, const X3DAUDIO_LISTENER* a_listener, const X3DAUDIO_EMITTER* a_emitter, std::uint32_t a_flags, DSPSettings* a_dsp)
 		{
 			g_next(a_instance, a_listener, a_emitter, a_flags, a_dsp);
@@ -556,7 +649,7 @@ namespace Hrtf
 			Normalize(x, y, z);
 			const float       units = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
 			const auto* const sound = GameSound(a_dsp);
-			t_pending = { true, x, y, z, sound ? *reinterpret_cast<const void* const*>(sound + kGameSoundVoice) : nullptr, SoundOf(sound, units) };
+			t_pending = { true, x, y, z, DistanceFor(units, *a_emitter, a_dsp, z), sound ? *reinterpret_cast<const void* const*>(sound + kGameSoundVoice) : nullptr, SoundOf(sound, units) };
 			g_calcs.fetch_add(1, std::memory_order_relaxed);
 		}
 
@@ -578,6 +671,8 @@ namespace Hrtf
 				return "CreateSourceVoice";
 			case kCreateMasteringVoice:
 				return "CreateMasteringVoice";
+			case kCreateSubmixVoice:
+				return "CreateSubmixVoice";
 			case kSetOutputMatrix:
 				return "SetOutputMatrix";
 			case kSetVolume:
@@ -600,6 +695,7 @@ namespace Hrtf
 				auto** const vtable = *static_cast<void***>(g_engine);
 				NoteOwner(SlotName(kCreateMasteringVoice), vtable[kCreateMasteringVoice]);
 				NoteOwner(SlotName(kCreateSourceVoice), vtable[kCreateSourceVoice]);
+				NoteOwner(SlotName(kCreateSubmixVoice), vtable[kCreateSubmixVoice]);
 			}
 			std::vector<void**> classes;
 			{
@@ -675,7 +771,7 @@ namespace Hrtf
 				Remember(a_voice, sound);
 				m[0 * layout.out + layout.left] = static_cast<float>(gain);
 				m[1 * layout.out + layout.right] = static_cast<float>(gain);
-				Binaural::SetDirection(effect, true, t_pending.x, t_pending.y, t_pending.z);
+				Binaural::SetDirection(effect, true, t_pending.x, t_pending.y, t_pending.z, t_pending.distance);
 				t_pending.valid = false;
 				g_binauralSets.fetch_add(1, std::memory_order_relaxed);
 			} else {
@@ -882,6 +978,42 @@ namespace Hrtf
 			return result;
 		}
 
+		HMODULE ModuleAt(const void* a_address)
+		{
+			HMODULE module{ nullptr };
+			GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(a_address), &module);
+			return module;
+		}
+
+		bool IsGameReverb(void* a_engine, std::uint32_t a_channels, const EffectChain* a_chain)
+		{
+			if (a_engine != g_engine || a_channels != 2 || !a_chain || !a_chain->count || !a_chain->descriptors) {
+				return false;
+			}
+			const auto& last = a_chain->descriptors[a_chain->count - 1];
+			const auto  engine = ModuleAt(*static_cast<void**>(a_engine));
+			return last.effect && last.outputChannels == 2 && engine && ModuleAt(*reinterpret_cast<void**>(last.effect)) == engine;
+		}
+
+		HRESULT __stdcall CreateSubmixVoiceThunk(void* a_engine, void** a_voice, std::uint32_t a_channels, std::uint32_t a_rate, std::uint32_t a_flags, std::uint32_t a_stage, const void* a_sends,
+			const EffectChain* a_chain)
+		{
+			if (g_active.load() && IsGameReverb(a_engine, a_channels, a_chain)) {
+				std::vector<EffectDescriptor> descriptors(a_chain->descriptors, a_chain->descriptors + a_chain->count);
+				auto* const                   reverb = Binaural::CreateReverb();
+				descriptors.push_back({ reverb, TRUE, 2 });
+				const EffectChain chain{ static_cast<std::uint32_t>(descriptors.size()), descriptors.data() };
+				const auto        result = g_createSubmixVoice(a_engine, a_voice, a_channels, a_rate, a_flags, a_stage, a_sends, &chain);
+				reverb->Release();
+				if (SUCCEEDED(result) && a_voice && *a_voice) {
+					logger::info("Game reverb found ({} effects, {} Hz): binaural reverb added", a_chain->count, a_rate);
+					return result;
+				}
+				logger::error("Reverb with the binaural reverb failed (0x{:X}); made without it", static_cast<std::uint32_t>(result));
+			}
+			return g_createSubmixVoice(a_engine, a_voice, a_channels, a_rate, a_flags, a_stage, a_sends, a_chain);
+		}
+
 		void HookEngine(void* a_engine)
 		{
 			static void** hooked{ nullptr };
@@ -892,10 +1024,12 @@ namespace Hrtf
 			if (hooked && hooked[kCreateMasteringVoice] == reinterpret_cast<void*>(CreateMasteringVoiceThunk) && hooked[kCreateSourceVoice] == reinterpret_cast<void*>(CreateSourceVoiceThunk)) {
 				PatchSlot<CreateMasteringVoice_t>(hooked, kCreateMasteringVoice, reinterpret_cast<void*>(g_createMasteringVoice));
 				PatchSlot<CreateSourceVoice_t>(hooked, kCreateSourceVoice, reinterpret_cast<void*>(g_createSourceVoice));
+				PatchSlot<CreateSubmixVoice_t>(hooked, kCreateSubmixVoice, reinterpret_cast<void*>(g_createSubmixVoice));
 			}
 			hooked = vtable;
 			g_createMasteringVoice = PatchSlot<CreateMasteringVoice_t>(vtable, kCreateMasteringVoice, reinterpret_cast<void*>(CreateMasteringVoiceThunk));
 			g_createSourceVoice = PatchSlot<CreateSourceVoice_t>(vtable, kCreateSourceVoice, reinterpret_cast<void*>(CreateSourceVoiceThunk));
+			g_createSubmixVoice = PatchSlot<CreateSubmixVoice_t>(vtable, kCreateSubmixVoice, reinterpret_cast<void*>(CreateSubmixVoiceThunk));
 			logger::info("XAudio2 created: voice creation hooked");
 		}
 
