@@ -14,7 +14,7 @@ public:
 	static constexpr const char* kPath = "Data/SKSE/Plugins/BinauralX.ini";
 	static constexpr int         kHrtfCount = 3;
 	static constexpr int         kCustomHrtf = kHrtfCount;
-	static constexpr float       kMaxVolume = 2.0f;
+	static constexpr float       kMaxVolume = 5.0f;
 	static constexpr float       kMinScreenDistance = 30.0f;
 	static constexpr float       kMaxScreenDistance = 400.0f;
 	static constexpr float       kMinScreenSize = 5.0f;
