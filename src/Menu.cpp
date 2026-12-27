@@ -208,7 +208,7 @@ namespace Menu
 			if (ui::IsItemDeactivatedAfterEdit()) {
 				settings.Save();
 			}
-			Tooltip("Volume of all sounds and their echo: 3D sounds (voices, creatures, footsteps of others) and all other sounds (your own footsteps, wind and room tone, menus, music).\n\n1.0 is the default, 0.5 is about 6 dB quieter, 2.0 about 6 dB louder, 5.0 (maximum) about 14 dB louder. 0.0 is silent.\n\nAt 1.0, all other sounds and the echo are as in the game; so are 3D sounds, except with your own SOFA file, which keeps its own level.");
+			Tooltip("Adjusts the global volume for both HRTF and Stereo.");
 			RenderPerspective();
 		}
 
