@@ -20,13 +20,12 @@ namespace Binaural
 	std::string TakeRates();
 	::IUnknown* AsUnknown(Effect* a_effect);
 	void        SetDirection(Effect* a_effect, bool a_on, float a_x, float a_y, float a_z);
-	bool        SetSurround(Effect* a_effect, const float* a_matrix);
 	void        Release(Effect* a_effect);
 	::IUnknown* CreateOutput(std::uint32_t a_deviceChannels);
 
 	struct Counters
 	{
-		std::uint64_t binauralFrames, passFrames, surroundFrames, locks, badLocks;
+		std::uint64_t binauralFrames, passFrames, locks, badLocks;
 		double        effectMs;
 	};
 	Counters TakeCounters();

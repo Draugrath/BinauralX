@@ -188,7 +188,6 @@ namespace Menu
 			bool enabled = settings.enabled;
 			if (ui::Checkbox("Enabled", &enabled)) {
 				settings.enabled = enabled;
-				Hrtf::UpdateSurround();
 				settings.Save();
 			}
 			Tooltip("Turns the plugin on or off.");
@@ -200,14 +199,6 @@ namespace Menu
 				settings.Save();
 			}
 			Tooltip("Root-mean-square normalization: normalizes the HRTF volume to ensure similar volume from all directions, based on the root-mean-square value of each HRTF.");
-			ui::SameLine();
-			bool surround = settings.virtualSurround;
-			if (ui::Checkbox("Virtual Surround", &surround)) {
-				settings.virtualSurround = surround;
-				Hrtf::UpdateSurround();
-				settings.Save();
-			}
-			Tooltip("Steam Audio's 5.1 virtual surround for the sounds that have no HRTF (wind and room tone, your own footsteps and other 2D sounds): each 5.1 speaker channel is played from its speaker position around the head through the HRTF. The loudness of each sound is matched to normal stereo. Music, UI, 3D sounds and the echo are unchanged.");
 			RenderHrtfs();
 			float volume = settings.volume;
 			if (Slider("Volume", "##Volume", volume, Settings::kMaxVolume)) {

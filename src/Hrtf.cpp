@@ -88,8 +88,6 @@ namespace Hrtf
 		constexpr std::size_t   kSuspects = 3;
 		constexpr float         kAudible = 0.001f;
 		constexpr float         kMetresPerUnit = 0.01428f;
-		constexpr std::uint32_t kMusicCategory = 0x00071E64;
-		constexpr std::uint32_t kInterfaceCategory = 0x00064451;
 
 		constexpr GUID kXAudio2{ 0x5a508685, 0xa254, 0x4fba, { 0x9b, 0x82, 0x9a, 0x24, 0xb0, 0x03, 0x06, 0xaf } };
 		constexpr GUID kXAudio2Debug{ 0xdb05ea35, 0x0329, 0x4d4b, { 0xa5, 0x3a, 0x6d, 0xea, 0xd0, 0x3d, 0x38, 0x52 } };
@@ -127,10 +125,8 @@ namespace Hrtf
 		};
 		struct Voice
 		{
-			Binaural::Effect*     effect;
-			Sound                 sound;
-			bool                  surroundable{ false }, surrounded{ false };
-			std::array<float, 12> levels{};
+			Binaural::Effect* effect;
+			Sound             sound;
 		};
 		struct Suspect
 		{
@@ -153,7 +149,6 @@ namespace Hrtf
 
 		std::atomic<std::uint64_t> g_calcs{ 0 }, g_binauralSets{ 0 }, g_plainSets{ 0 }, g_otherSets{ 0 }, g_nullDest{ 0 }, g_otherSounds{ 0 }, g_voicesMade{ 0 }, g_voicesFailed{ 0 };
 		std::atomic<std::uint64_t> g_badListener{ 0 }, g_badSound{ 0 }, g_badVolume{ 0 };
-		std::atomic<std::uint64_t> g_surrounded{ 0 }, g_keptMusic{ 0 }, g_keptInterface{ 0 }, g_unknownSound{ 0 };
 		std::atomic<std::int64_t>  g_lastLog{ 0 }, g_lastCheck{ 0 };
 
 		std::int64_t Now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -435,9 +430,9 @@ namespace Hrtf
 				live = g_voices.size();
 			}
 			logger::info("Last 10 s: {} 3D calculations, {} binaural updates, {} plain updates, {} directions kept for another sound, {} other sends ({} without destination); voices with the effect {} live, {} made, {} failed; "
-						 "{:.1f} s binaural audio, {:.1f} s virtual surround ({} updates; kept out: {} music, {} UI, {} unknown), {:.1f} s passed through; effect locks {} ({} not binaural); effect time {:.1f} ms ({:.3f} % of one core)",
+						 "{:.1f} s binaural audio, {:.1f} s passed through; effect locks {} ({} not binaural); effect time {:.1f} ms ({:.3f} % of one core)",
 				g_calcs.exchange(0), g_binauralSets.exchange(0), g_plainSets.exchange(0), g_otherSounds.exchange(0), g_otherSets.exchange(0), g_nullDest.exchange(0), live, g_voicesMade.load(), g_voicesFailed.load(),
-				c.binauralFrames / 48000.0, c.surroundFrames / 48000.0, g_surrounded.exchange(0), g_keptMusic.exchange(0), g_keptInterface.exchange(0), g_unknownSound.exchange(0), c.passFrames / 48000.0, c.locks, c.badLocks, c.effectMs, c.effectMs / 100.0);
+				c.binauralFrames / 48000.0, c.passFrames / 48000.0, c.locks, c.badLocks, c.effectMs, c.effectMs / 100.0);
 			const auto mix = Binaural::TakeMix();
 			const auto decibels = [](float a_level) { return 20.0f * std::log10((std::max)(a_level, 1e-6f)); };
 			logger::info("Mix: loudest left {:.1f} dB, right {:.1f} dB; average left {:.1f} dB, right {:.1f} dB; at most {} 3D and {} 2D sounds at once", decibels(mix.peakLeft), decibels(mix.peakRight), decibels(mix.averageLeft),
@@ -525,31 +520,6 @@ namespace Hrtf
 				Classify(sound, reinterpret_cast<const RE::BSGameSound*>(a_sound)->category);
 			}
 			return sound;
-		}
-
-		bool Surroundable(void* a_voice)
-		{
-			auto* const manager = RE::BSAudioManager::GetSingleton();
-			if (manager && manager->ownerThreadID == ::GetCurrentThreadId()) {
-				for (const auto& [id, sound] : manager->activeSounds) {
-					if (!sound || *reinterpret_cast<void* const*>(reinterpret_cast<const std::byte*>(sound) + kGameSoundVoice) != a_voice) {
-						continue;
-					}
-					const void* const category = sound->category;
-					if (category && ClassName(category) == ".?AVBGSSoundCategory@@") {
-						for (const auto* form = static_cast<const RE::BGSSoundCategory*>(static_cast<const RE::BSISoundCategory*>(category)); form; form = form->parentCategory) {
-							const auto formId = form->GetFormID();
-							if (formId == kMusicCategory || formId == kInterfaceCategory) {
-								(formId == kMusicCategory ? g_keptMusic : g_keptInterface).fetch_add(1, std::memory_order_relaxed);
-								return false;
-							}
-						}
-					}
-					return true;
-				}
-			}
-			g_unknownSound.fetch_add(1, std::memory_order_relaxed);
-			return false;
 		}
 
 		void Remember(void* a_voice, Sound a_sound)
@@ -657,23 +627,6 @@ namespace Hrtf
 			return original;
 		}
 
-		bool Surround(void* a_voice, void* a_dest, Voice& a_entry, SetOutputMatrix_t a_set, std::uint32_t a_op)
-		{
-			const auto& settings = Settings::GetSingleton();
-			if (!settings.enabled || !settings.virtualSurround || !Binaural::SetSurround(a_entry.effect, a_entry.levels.data())) {
-				return false;
-			}
-			const auto&                                             layout = Binaural::LayoutOf(a_entry.effect);
-			std::array<float, Binaural::kStereo.out * kGameChannels> m{};
-			m[0 * layout.out + layout.left] = 1.0f;
-			m[1 * layout.out + layout.right] = 1.0f;
-			a_set(a_voice, a_dest, layout.out, kGameChannels, m.data(), a_op);
-			a_entry.surrounded = true;
-			a_entry.sound.share = static_cast<float>(kFront);
-			g_surrounded.fetch_add(1, std::memory_order_relaxed);
-			return true;
-		}
-
 		HRESULT __stdcall SetOutputMatrixThunk(void* a_voice, void* a_dest, std::uint32_t a_srcCh, std::uint32_t a_dstCh, const float* a_matrix, std::uint32_t a_op)
 		{
 			SetOutputMatrix_t  original{ nullptr };
@@ -722,18 +675,12 @@ namespace Hrtf
 				Remember(a_voice, sound);
 				m[0 * layout.out + layout.left] = static_cast<float>(gain);
 				m[1 * layout.out + layout.right] = static_cast<float>(gain);
+				Binaural::SetDirection(effect, true, t_pending.x, t_pending.y, t_pending.z);
 				t_pending.valid = false;
 				g_binauralSets.fetch_add(1, std::memory_order_relaxed);
-				LogSummary();
-				LogProblems();
-				std::scoped_lock guard(g_lock);
-				if (const auto it = g_voices.find(a_voice); it != g_voices.end()) {
-					it->second.surroundable = it->second.surrounded = false;
-				}
-				Binaural::SetDirection(effect, true, t_pending.x, t_pending.y, t_pending.z);
-				return original(a_voice, a_dest, layout.out, a_dstCh, m.data(), a_op);
 			} else {
 				if (master) {
+					Binaural::SetDirection(effect, false, 0.0f, 0.0f, -1.0f);
 					Sound  sound;
 					double left = 0.0, right = 0.0;
 					for (std::uint32_t s = 0; s < layout.in && a_dstCh == kGameChannels; ++s) {
@@ -755,23 +702,6 @@ namespace Hrtf
 			}
 			LogSummary();
 			LogProblems();
-			if (!master) {
-				return original(a_voice, a_dest, layout.out, a_dstCh, m.data(), a_op);
-			}
-			const bool       surroundable = a_dstCh == kGameChannels && Surroundable(a_voice);
-			std::scoped_lock guard(g_lock);
-			const auto       it = g_voices.find(a_voice);
-			if (it != g_voices.end()) {
-				it->second.surroundable = surroundable;
-				it->second.surrounded = false;
-				if (surroundable) {
-					std::copy_n(a_matrix, kGameChannels * layout.in, it->second.levels.begin());
-					if (Surround(a_voice, a_dest, it->second, original, a_op)) {
-						return S_OK;
-					}
-				}
-			}
-			Binaural::SetDirection(effect, false, 0.0f, 0.0f, -1.0f);
 			return original(a_voice, a_dest, layout.out, a_dstCh, m.data(), a_op);
 		}
 
@@ -1031,16 +961,6 @@ namespace Hrtf
 		NoteOwner("X3DAudioCalculate", reinterpret_cast<const void*>(calculate));
 		g_state.store(State::kWaiting);
 		logger::info("Installed: X3DAudioCalculate and CoCreateInstance imports");
-	}
-
-	void UpdateSurround()
-	{
-		std::scoped_lock guard(g_lock);
-		for (auto& [voice, entry] : g_voices) {
-			if (const auto* const c = ClassOf(voice); c && g_master && entry.surroundable && !entry.surrounded) {
-				Surround(voice, g_master, entry, c->setOutputMatrix, 0);
-			}
-		}
 	}
 
 	void CheckOtherMods()

@@ -4,7 +4,6 @@ namespace Hrtf
 {
 	void Install();
 	void CheckOtherMods();
-	void UpdateSurround();
 
 	enum class State
 	{
