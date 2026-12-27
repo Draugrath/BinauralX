@@ -3,7 +3,6 @@
 #include "Binaural.h"
 #include "Camera.h"
 #include "Hrtf.h"
-#include "Recorder.h"
 #include "Screen.h"
 #include "Settings.h"
 #include "SoundTest.h"
@@ -257,34 +256,6 @@ namespace Menu
 			Tooltip("Writes a summary to the log every 10 seconds (binaural audio time, sounds processed and CPU use).");
 		}
 
-		void RenderRecord()
-		{
-			const auto  state = Recorder::GetState();
-			const bool  busy = !Recorder::Available() || state == Recorder::State::kRecording || state == Recorder::State::kSaving;
-			std::string label = std::format("Record {} s", Recorder::kSeconds);
-			if (state == Recorder::State::kRecording) {
-				label = std::format("{} s left", Recorder::SecondsLeft());
-			} else if (state == Recorder::State::kSaving) {
-				label = "Saving";
-			} else if (state == Recorder::State::kSaved) {
-				label = "Saved";
-			} else if (state == Recorder::State::kFailed) {
-				label = "Not saved";
-			}
-			if (busy) {
-				ui::BeginDisabled();
-			}
-			if (ui::Button((label + "###Record").c_str())) {
-				if (const auto folder = logger::log_directory()) {
-					Recorder::Start(*folder);
-				}
-			}
-			if (busy) {
-				ui::EndDisabled();
-			}
-			Tooltip("Saves the next 30 seconds of the game's sound as a WAV file in the folder of BinauralX.log. Close the menu and play on while it records. Useful for a bug report: if the problem is not in the file, it comes from something after the game, like Windows or the headset.");
-		}
-
 		void __stdcall Render()
 		{
 			RenderTitle();
@@ -292,7 +263,6 @@ namespace Menu
 			RenderSettings();
 			RenderSoundTest();
 			RenderLog();
-			RenderRecord();
 		}
 	}
 

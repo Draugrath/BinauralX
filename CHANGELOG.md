@@ -3,6 +3,11 @@
 All notable changes to BinauralX are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.1.4] - 2026-12-27
+
+### Removed
+- The "Record 30 s" button in the menu and the recording of the game's sound to a WAV file.
+
 ## [1.1.3] - 2026-12-16
 
 ### Added
@@ -173,6 +178,7 @@ First public release.
 - INI settings `bEnabled` and `bLog` (a summary every 10 seconds: binaural audio time, sounds processed, CPU use).
 - Skyrim SE and AE (up to 1.7.104) and Skyrim VR builds.
 
+[1.1.4]: https://github.com/Draugrath/BinauralX/compare/052eab1...main
 [1.1.0]: https://github.com/Draugrath/BinauralX/compare/a97e1a0...main
 [1.0.9]: https://github.com/Draugrath/BinauralX/compare/129edd6...a97e1a0
 [1.0.8]: https://github.com/Draugrath/BinauralX/compare/7e3dd1b...129edd6
