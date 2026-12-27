@@ -14,6 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Removed
 - The HRTF "SADIE II Database, subject H12".
+- The "Voice distance fade" slider (`fDistanceEffect`): NPC and creature voices now fade with distance exactly as in the game.
 
 ## [1.1.4] - 2026-12-27
 

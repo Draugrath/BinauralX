@@ -209,14 +209,6 @@ namespace Menu
 				settings.Save();
 			}
 			Tooltip("Volume of all sounds and their echo: 3D sounds (voices, creatures, footsteps of others) and all other sounds (your own footsteps, wind and room tone, menus, music).\n\n1.0 is the default, 0.5 is about 6 dB quieter, 2.0 about 6 dB louder, 5.0 (maximum) about 14 dB louder. 0.0 is silent.\n\nAt 1.0, 3D sounds use Steam Audio's HRTF data without any change; all other sounds and the echo are as in the game.");
-			float distance = settings.distanceEffect;
-			if (Slider("Voice distance fade", "##Voice distance fade", distance, 1.0f)) {
-				settings.distanceEffect = std::clamp(std::round(distance * 100.0f) / 100.0f, 0.0f, 1.0f);
-			}
-			if (ui::IsItemDeactivatedAfterEdit()) {
-				settings.Save();
-			}
-			Tooltip("Makes NPC and creature voices fade faster with distance.\n\nAt 1.0, a normal NPC voice gets this much quieter than with this setting off:\n5 m: 1 dB (barely noticeable)\n10 m: 5.5 dB (clearly quieter)\n15 m: 12 dB (less than half as loud)\n20 m: 20 dB (about a quarter as loud)\n\nCloser than 3 m nothing changes. 0.5 gives half of these dB values. 0.2 is the default, 0.0 is off.");
 			RenderPerspective();
 		}
 

@@ -44,8 +44,6 @@ public:
 				SetCustomHrtf(value);
 			} else if (key == "fVolume") {
 				volume = std::fmin(std::fmax(std::strtof(value.c_str(), nullptr), 0.0f), kMaxVolume);
-			} else if (key == "fDistanceEffect") {
-				distanceEffect = std::clamp(std::strtof(value.c_str(), nullptr), 0.0f, 1.0f);
 			} else if (key == "bPerspectiveCorrection") {
 				perspectiveCorrection = on;
 			} else if (key == "fScreenDistance") {
@@ -54,7 +52,7 @@ public:
 				screenSize = Automatic(value, kMinScreenSize, kMaxScreenSize);
 			}
 		}
-		logger::info("Settings: enabled {}, log {}, HRTF {}, RMS normalization {}, volume {:.2f}, distance effect {:.2f}, perspective correction {}, screen distance {:.0f}, screen size {:.1f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), volume.load(), distanceEffect.load(), perspectiveCorrection.load(), screenDistance.load(), screenSize.load());
+		logger::info("Settings: enabled {}, log {}, HRTF {}, RMS normalization {}, volume {:.2f}, perspective correction {}, screen distance {:.0f}, screen size {:.1f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), volume.load(), perspectiveCorrection.load(), screenDistance.load(), screenSize.load());
 	}
 
 	void Save() const
@@ -75,9 +73,6 @@ public:
 		if (const auto old = Find(text, "fVolume"); !old || std::strtof(old->value.c_str(), nullptr) != volume) {
 			Set(text, "fVolume", std::format("{:.2f}", volume.load()));
 		}
-		if (const auto old = Find(text, "fDistanceEffect"); !old || std::strtof(old->value.c_str(), nullptr) != distanceEffect) {
-			Set(text, "fDistanceEffect", std::format("{:.2f}", distanceEffect.load()));
-		}
 		SetBool(text, "bPerspectiveCorrection", perspectiveCorrection);
 		if (const auto old = Find(text, "fScreenDistance"); !old || Automatic(old->value, kMinScreenDistance, kMaxScreenDistance) != screenDistance) {
 			Set(text, "fScreenDistance", std::format("{:.0f}", screenDistance.load()));
@@ -91,7 +86,7 @@ public:
 		file.write(text.data(), static_cast<std::streamsize>(text.size()));
 		file.close();
 		if (file) {
-			logger::info("Settings saved: enabled {}, log {}, HRTF {}, RMS normalization {}, volume {:.2f}, distance effect {:.2f}, perspective correction {}, screen distance {:.0f}, screen size {:.1f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), volume.load(), distanceEffect.load(), perspectiveCorrection.load(), screenDistance.load(), screenSize.load());
+			logger::info("Settings saved: enabled {}, log {}, HRTF {}, RMS normalization {}, volume {:.2f}, perspective correction {}, screen distance {:.0f}, screen size {:.1f}", enabled.load(), log.load(), hrtf.load(), rmsNormalization.load(), volume.load(), perspectiveCorrection.load(), screenDistance.load(), screenSize.load());
 		} else {
 			logger::error("Settings not saved: {} could not be written", kPath);
 		}
@@ -114,7 +109,6 @@ public:
 	std::atomic<int>   hrtf{ 0 };
 	std::atomic<bool>  rmsNormalization{ true };
 	std::atomic<float> volume{ 1.0f };
-	std::atomic<float> distanceEffect{ 0.2f };
 	std::atomic<bool>  perspectiveCorrection{ false };
 	std::atomic<float> screenDistance{ 0.0f };
 	std::atomic<float> screenSize{ 0.0f };

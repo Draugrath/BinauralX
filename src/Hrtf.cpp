@@ -83,15 +83,11 @@ namespace Hrtf
 		constexpr std::size_t   kDestroyVoice = 18;
 		constexpr double        kFront = 81.0 / 275.0, kCentre = 229.0 / 1100.0, kRearSame = 277.0 / 1100.0, kRearOther = 17.0 / 110.0;
 		constexpr double        kBinauralLevel = 0.70710678118654752;
-		constexpr float         kDistanceStrength = 2.0f;
-		constexpr float         kFadeStart = 210.0f, kFadeFull = 560.0f;
-		constexpr std::uint32_t kFadeSteps = 10;
 		constexpr std::size_t   kGameSoundVoice = 0x128;
 		constexpr std::size_t   kGameSoundDsp = 0x130;
 		constexpr std::size_t   kSuspects = 3;
 		constexpr float         kAudible = 0.001f;
 		constexpr float         kMetresPerUnit = 0.01428f;
-		constexpr std::uint32_t kVoiceCategory = 0x000876BB, kVoiceGeneralCategory = 0x000876BD;
 
 		constexpr GUID kXAudio2{ 0x5a508685, 0xa254, 0x4fba, { 0x9b, 0x82, 0x9a, 0x24, 0xb0, 0x03, 0x06, 0xaf } };
 		constexpr GUID kXAudio2Debug{ 0xdb05ea35, 0x0329, 0x4d4b, { 0xa5, 0x3a, 0x6d, 0xea, 0xd0, 0x3d, 0x38, 0x52 } };
@@ -145,7 +141,6 @@ namespace Hrtf
 		{
 			bool               valid;
 			float              x, y, z;
-			Binaural::Distance distance;
 			const void*        voice;
 			Sound              sound;
 		};
@@ -455,29 +450,6 @@ namespace Hrtf
 			x /= len, y /= len, z /= len;
 		}
 
-		float GameFade(float a_units, const X3DAUDIO_EMITTER& a_emitter)
-		{
-			const float at = a_emitter.CurveDistanceScaler > 0.0f ? a_units / a_emitter.CurveDistanceScaler : 1.0f;
-			const auto* const curve = a_emitter.pVolumeCurve;
-			if (!curve) {
-				return at > 1.0f ? 1.0f / at : 1.0f;
-			}
-			if (!curve->pPoints || curve->PointCount == 0) {
-				return 1.0f;
-			}
-			const auto* const points = curve->pPoints;
-			if (at <= points[0].Distance) {
-				return points[0].DSPSetting;
-			}
-			for (std::uint32_t i = 1; i < curve->PointCount; ++i) {
-				if (at <= points[i].Distance) {
-					const float span = points[i].Distance - points[i - 1].Distance;
-					return span > 0.0f ? std::lerp(points[i - 1].DSPSetting, points[i].DSPSetting, (at - points[i - 1].Distance) / span) : points[i].DSPSetting;
-				}
-			}
-			return points[curve->PointCount - 1].DSPSetting;
-		}
-
 		std::string_view ClassName(const void* a_object)
 		{
 			static const auto base = reinterpret_cast<std::uintptr_t>(::GetModuleHandleW(nullptr));
@@ -562,67 +534,6 @@ namespace Hrtf
 			it->second.sound = a_sound;
 		}
 
-		bool IsVoiceLine(const DSPSettings* a_dsp)
-		{
-			const auto* const sound = GameSound(a_dsp);
-			if (!sound) {
-				return false;
-			}
-			const auto* const category = reinterpret_cast<const RE::BSGameSound*>(sound)->category;
-			if (!category) {
-				return false;
-			}
-			const auto name = ClassName(category);
-			if (name.starts_with(".?AUNonDialogSubCategory@")) {
-				return true;
-			}
-			if (name != ".?AVBGSSoundCategory@@") {
-				return false;
-			}
-			for (const auto* form = static_cast<const RE::BGSSoundCategory*>(category); form; form = form->parentCategory) {
-				if (form->GetFormID() == kVoiceCategory || form->GetFormID() == kVoiceGeneralCategory) {
-					return true;
-				}
-			}
-			return false;
-		}
-
-		float SoftFade(float a_units, const X3DAUDIO_EMITTER& a_emitter, float a_strength)
-		{
-			if (a_units <= kFadeStart) {
-				return 1.0f;
-			}
-			const auto fade = [&](float a_at) { return std::clamp(GameFade(a_at, a_emitter), 0.0f, 1.0f); };
-			const float soft = a_units < kFadeFull ? a_units : kFadeFull;
-			const float step = (soft - kFadeStart) / kFadeSteps;
-			float       gain = 1.0f;
-			float       from = fade(kFadeStart);
-			const auto  add = [&](float a_at, float a_share) {
-				const float to = fade(a_at);
-				if (from > 0.0f) {
-					gain *= std::pow(to / from, a_strength * a_share);
-				}
-				from = to;
-			};
-			for (std::uint32_t i = 0; i < kFadeSteps; ++i) {
-				const float t = (step * (static_cast<float>(i) + 0.5f)) / (kFadeFull - kFadeStart);
-				add(kFadeStart + step * static_cast<float>(i + 1), t * t * (3.0f - 2.0f * t));
-			}
-			if (a_units > kFadeFull) {
-				add(a_units, 1.0f);
-			}
-			return std::clamp(gain, 0.0f, 1.0f);
-		}
-
-		Binaural::Distance DistanceFor(float a_units, const X3DAUDIO_EMITTER& a_emitter, const DSPSettings* a_dsp)
-		{
-			const float strength = kDistanceStrength * Settings::GetSingleton().distanceEffect.load(std::memory_order_relaxed);
-			if (strength <= 0.0f || !IsVoiceLine(a_dsp)) {
-				return {};
-			}
-			return { SoftFade(a_units, a_emitter, strength), true };
-		}
-
 		void CalculateThunk(const void* a_instance, const X3DAUDIO_LISTENER* a_listener, const X3DAUDIO_EMITTER* a_emitter, std::uint32_t a_flags, DSPSettings* a_dsp)
 		{
 			g_next(a_instance, a_listener, a_emitter, a_flags, a_dsp);
@@ -645,7 +556,7 @@ namespace Hrtf
 			Normalize(x, y, z);
 			const float       units = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
 			const auto* const sound = GameSound(a_dsp);
-			t_pending = { true, x, y, z, DistanceFor(units, *a_emitter, a_dsp), sound ? *reinterpret_cast<const void* const*>(sound + kGameSoundVoice) : nullptr, SoundOf(sound, units) };
+			t_pending = { true, x, y, z, sound ? *reinterpret_cast<const void* const*>(sound + kGameSoundVoice) : nullptr, SoundOf(sound, units) };
 			g_calcs.fetch_add(1, std::memory_order_relaxed);
 		}
 
@@ -764,7 +675,7 @@ namespace Hrtf
 				Remember(a_voice, sound);
 				m[0 * layout.out + layout.left] = static_cast<float>(gain);
 				m[1 * layout.out + layout.right] = static_cast<float>(gain);
-				Binaural::SetDirection(effect, true, t_pending.x, t_pending.y, t_pending.z, t_pending.distance);
+				Binaural::SetDirection(effect, true, t_pending.x, t_pending.y, t_pending.z);
 				t_pending.valid = false;
 				g_binauralSets.fetch_add(1, std::memory_order_relaxed);
 			} else {
