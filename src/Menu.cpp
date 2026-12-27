@@ -147,7 +147,7 @@ namespace Menu
 				ui::BeginDisabled();
 			}
 			bool perspective = settings.perspectiveCorrection;
-			if (ui::Checkbox("Perspective correction", &perspective)) {
+			if (ui::Checkbox("Perspective Correction", &perspective)) {
 				settings.perspectiveCorrection = perspective;
 				if (perspective) {
 					Camera::Install();
@@ -193,7 +193,7 @@ namespace Menu
 			Tooltip("Turns the plugin on or off.");
 			ui::SameLine();
 			bool rms = settings.rmsNormalization;
-			if (ui::Checkbox("RMS normalization", &rms)) {
+			if (ui::Checkbox("RMS Normalization", &rms)) {
 				settings.rmsNormalization = rms;
 				Binaural::RebuildHrtfs();
 				settings.Save();
@@ -245,7 +245,9 @@ namespace Menu
 				settings.log = log;
 				settings.Save();
 			}
-			Tooltip("Writes a summary to the log every 10 seconds (binaural audio time, sounds processed and CPU use). Problems and conflicts (broken or too loud sounds, slow processing, another HRTF mod installed) are always written to the log, even when this is off.");
+			ui::PushTextWrapPos(0.0f);
+			ui::TextUnformatted("Writes a summary to the log every 10 seconds (binaural audio time, sounds processed and CPU use). Problems and conflicts (broken or too loud sounds, slow processing, another HRTF mod installed) are always written to the log, even when this is off.");
+			ui::PopTextWrapPos();
 		}
 
 		void __stdcall Render()
