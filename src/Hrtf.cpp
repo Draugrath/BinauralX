@@ -389,8 +389,8 @@ namespace Hrtf
 				}
 			}
 			if (found.audio.loudSamples) {
-				logger::warn("Sound too loud: up to {:.1f} dB over the limit, {} samples (HRTF {}, HRTF volume {:.2f})", 20.0f * std::log10(found.audio.peak), found.audio.loudSamples,
-					Settings::GetSingleton().enabled ? "on" : "off", Settings::GetSingleton().hrtfVolume.load());
+				logger::warn("Sound too loud: up to {:.1f} dB over the limit, {} samples (HRTF {}, volume {:.2f})", 20.0f * std::log10(found.audio.peak), found.audio.loudSamples,
+					Settings::GetSingleton().enabled ? "on" : "off", Settings::GetSingleton().volume.load());
 				if (!found.loudest.empty()) {
 					logger::warn("Loudest sounds at that time: {}", Describe(found.loudest));
 				}

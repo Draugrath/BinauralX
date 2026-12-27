@@ -5,13 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [1.4.0] - 2026-12-27
 
-### Added
-- "Other sounds volume" slider (`fOtherVolume`, 0.0 to 2.0, default 1.0): the volume of all sounds that are not placed in
-  3D (your own footsteps, wind and room tone, menus, music) and their echo.
-
 ### Changed
-- The HRTF volume now also changes the echo of 3D sounds by the same amount, so a sound and its echo stay in balance. At the
-  default 1.3 the echo is as before.
+- The "HRTF volume" slider (`fHRTFVolume`) is replaced by "Volume" (`fVolume`, 0.0 to 2.0, default 1.0): it changes all
+  sounds and their echo by the same amount, 3D sounds and all other sounds (your own footsteps, wind and room tone, menus,
+  music). At 1.0, 3D sounds use Steam Audio's HRTF data without any change, about 2 dB quieter than the old default 1.3.
 
 ## [1.1.4] - 2026-12-27
 

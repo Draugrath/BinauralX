@@ -129,7 +129,7 @@ namespace Binaural
 			settings.type = a_sofa.empty() ? IPL_HRTFTYPE_DEFAULT : IPL_HRTFTYPE_SOFA;
 			settings.sofaData = a_sofa.empty() ? nullptr : reinterpret_cast<const IPLuint8*>(a_sofa.data());
 			settings.sofaDataSize = static_cast<int>(a_sofa.size());
-			settings.volume = Settings::GetSingleton().hrtfVolume;
+			settings.volume = Settings::GetSingleton().volume;
 			settings.normType = Settings::GetSingleton().rmsNormalization ? IPL_HRTFNORMTYPE_RMS : IPL_HRTFNORMTYPE_NONE;
 			IPLHRTF    hrtf{ nullptr };
 			const auto err = iplHRTFCreate(g_context, &audio, &settings, &hrtf);
@@ -249,13 +249,13 @@ namespace Binaural
 		}
 	}
 
-	float PlainGain(bool a_positioned)
+	float PlainGain()
 	{
 		const auto& settings = Settings::GetSingleton();
 		if (!settings.enabled.load(std::memory_order_relaxed)) {
 			return 1.0f;
 		}
-		const float gain = a_positioned ? settings.hrtfVolume.load(std::memory_order_relaxed) / Settings::kDefaultHrtfVolume : settings.otherVolume.load(std::memory_order_relaxed);
+		const float gain = settings.volume.load(std::memory_order_relaxed);
 		return std::isfinite(gain) && gain >= 0.0f ? gain : 1.0f;
 	}
 
@@ -405,7 +405,7 @@ namespace Binaural
 			const bool        run = working && a_enabled && d.on && n == frames;
 			const bool        silentIn = a_in->flags == kSilent || !src;
 
-			const float target = PlainGain(d.on);
+			const float target = PlainGain();
 			const float from = quiet ? target : plainGain;
 			plainGain = target;
 			quiet = silentIn;

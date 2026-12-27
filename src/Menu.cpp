@@ -131,7 +131,7 @@ namespace Menu
 			} else {
 				open = false;
 			}
-			Tooltip("The head used for the HRTF. CIPIC: Center for Image Processing and Integrated Computing (University of California, Davis). SADIE: Spatial Audio For Domestic Interactive Entertainment (University of York). BinauralX balanced: subject D1 changed so that left and right are equal, with a smoother tone and more accurate timing between heights. Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the HRTF volume if 3D sounds are too loud or too quiet.\n\nTo use your own HRTF, put its .sofa file in SKSE/Plugins/BinauralX and choose it in this list.");
+			Tooltip("The head used for the HRTF. CIPIC: Center for Image Processing and Integrated Computing (University of California, Davis). SADIE: Spatial Audio For Domestic Interactive Entertainment (University of York). BinauralX balanced: subject D1 changed so that left and right are equal, with a smoother tone and more accurate timing between heights. Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the volume if the sound is too loud or too quiet.\n\nTo use your own HRTF, put its .sofa file in SKSE/Plugins/BinauralX and choose it in this list.");
 			if (Binaural::HrtfFailed()) {
 				ui::PushTextWrapPos(0.0f);
 				ui::TextColored(kOrange, "%s", "This HRTF could not be loaded, so Steam Audio's built-in one is used. See BinauralX.log.");
@@ -200,23 +200,15 @@ namespace Menu
 			}
 			Tooltip("Root-mean-square normalization: normalizes the HRTF volume to ensure similar volume from all directions, based on the root-mean-square value of each HRTF.");
 			RenderHrtfs();
-			float volume = settings.hrtfVolume;
-			if (Slider("HRTF volume", "##HRTF volume", volume, Settings::kMaxHrtfVolume)) {
-				settings.hrtfVolume = std::clamp(std::round(volume * 100.0f) / 100.0f, 0.0f, Settings::kMaxHrtfVolume);
+			float volume = settings.volume;
+			if (Slider("Volume", "##Volume", volume, Settings::kMaxVolume)) {
+				settings.volume = std::clamp(std::round(volume * 100.0f) / 100.0f, 0.0f, Settings::kMaxVolume);
 				Binaural::RebuildHrtfs();
 			}
 			if (ui::IsItemDeactivatedAfterEdit()) {
 				settings.Save();
 			}
-			Tooltip("Volume of 3D sounds (voices, creatures, footsteps of others) and their echo. Steam Audio's volume correction factor for the HRTF data. 1.3 is the default (about 2 dB louder than 1.0); 1.0 uses the HRTF data without any change, 0.5 makes binaural sounds about 6 dB quieter and 2.0 about 6 dB louder. 0.0 is silent.\n\nThe echo of 3D sounds changes by the same amount; at 1.3 it is as in the game.");
-			float other = settings.otherVolume;
-			if (Slider("Other sounds volume", "##Other sounds volume", other, Settings::kMaxOtherVolume)) {
-				settings.otherVolume = std::clamp(std::round(other * 100.0f) / 100.0f, 0.0f, Settings::kMaxOtherVolume);
-			}
-			if (ui::IsItemDeactivatedAfterEdit()) {
-				settings.Save();
-			}
-			Tooltip("Volume of all other sounds and their echo: sounds that are not placed in 3D, like your own footsteps, wind and room tone, menus and music.\n\n1.0 is the default (as in the game), 0.5 is about 6 dB quieter, 2.0 about 6 dB louder. 0.0 is silent.\n\nUse it with the HRTF volume to balance 3D sounds against everything else.");
+			Tooltip("Volume of all sounds and their echo: 3D sounds (voices, creatures, footsteps of others) and all other sounds (your own footsteps, wind and room tone, menus, music).\n\n1.0 is the default, 0.5 is about 6 dB quieter, 2.0 about 6 dB louder. 0.0 is silent.\n\nAt 1.0, 3D sounds use Steam Audio's HRTF data without any change; all other sounds and the echo are as in the game.");
 			float distance = settings.distanceEffect;
 			if (Slider("Voice distance fade", "##Voice distance fade", distance, 1.0f)) {
 				settings.distanceEffect = std::clamp(std::round(distance * 100.0f) / 100.0f, 0.0f, 1.0f);
