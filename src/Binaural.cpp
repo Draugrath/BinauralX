@@ -5,6 +5,7 @@
 #include <bit>
 #include <complex>
 #include <numbers>
+#include <xmmintrin.h>
 
 namespace Binaural
 {
@@ -104,6 +105,13 @@ namespace Binaural
 				g_ticks.fetch_add(spent, std::memory_order_relaxed);
 				g_passTicks.fetch_add(spent, std::memory_order_relaxed);
 			}
+		};
+
+		struct FlushDenormals
+		{
+			unsigned int saved{ _mm_getcsr() };
+			FlushDenormals() { _mm_setcsr(saved | 0x8040u); }
+			~FlushDenormals() { _mm_setcsr(saved); }
 		};
 
 		std::filesystem::path PathOf(const std::string& a_file) { return std::filesystem::path(std::u8string(a_file.begin(), a_file.end())).filename(); }
@@ -864,7 +872,8 @@ namespace Binaural
 		virtual void __stdcall UnlockForProcess() {}
 		virtual void __stdcall Process(std::uint32_t a_inCount, const ProcessBuffer* a_in, std::uint32_t a_outCount, ProcessBuffer* a_out, BOOL a_enabled)
 		{
-			const Timer timer;
+			const Timer          timer;
+			const FlushDenormals flush;
 			if (!a_inCount || !a_in || !a_outCount || !a_out || !a_out->buffer) {
 				return;
 			}
