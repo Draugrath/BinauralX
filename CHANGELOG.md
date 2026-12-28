@@ -16,13 +16,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The "HRTF volume" slider (`fHRTFVolume`) is replaced by "Volume" (`fVolume`, 0.0 to 5.0, default 1.0): it changes all
   sounds and their echo by the same amount, 3D sounds and all other sounds (your own footsteps, wind and room tone, menus,
   music). At 1.0, 3D sounds are as loud as in the game.
-- Steam Audio built-in is now the default HRTF. The HRTF numbers changed: 0 Steam Audio built-in, 1 SADIE II D1, 2 SADIE II D2,
-  3 your own SOFA file (was 4). An old `BinauralX.ini` with `iHRTF = 3` now means your own SOFA file, so use the new INI.
+- Steam Audio built-in is now the default HRTF. The HRTF numbers changed: 0 Steam Audio built-in, 1 SADIE II D1, 2 SADIE II D1
+  mirrored, 3 SADIE II D2, 4 your own SOFA file (unchanged). An old `BinauralX.ini` with `iHRTF = 2` or `3` now picks
+  another head, so use the new INI.
+- "BinauralX balanced" is renamed "SADIE II D1 (KU100 dummy head, mirrored)" (file `sadie_d1_mirrored.sofa`).
 - Shorter HRTF names in the menu: "Steam Audio built-in (CIPIC subject 124, real person)", "SADIE II D1 (KU100 dummy head)",
-  "SADIE II D2 (KEMAR mannequin)".
+  "SADIE II D1 (KU100 dummy head, mirrored)", "SADIE II D2 (KEMAR mannequin)".
 
 ### Removed
-- The HRTFs "SADIE II Database, subject H12" and "BinauralX balanced".
+- The HRTF "SADIE II Database, subject H12".
 
 ## [1.1.4] - 2026-12-27
 
