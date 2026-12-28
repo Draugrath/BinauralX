@@ -205,7 +205,7 @@ namespace Menu
 				settings.binauralReverb = reverb;
 				settings.Save();
 			}
-			Tooltip("Plays the game's reverb through two virtual speakers, left and right of you and a little behind (110 degrees), with the HRTF, so the room sound is around you instead of inside your head. The reverb keeps its loudness.");
+			Tooltip("Makes the game's reverb reach your ears the way a room's echo does, from all around you, using the HRTF's average over all directions, so the room sound is around you instead of inside your head. The reverb keeps its loudness.");
 			RenderHrtfs();
 			float volume = settings.volume;
 			if (Slider("Volume", "##Volume", volume, Settings::kMaxVolume)) {

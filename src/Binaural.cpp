@@ -2,6 +2,10 @@
 #include "Binaural.h"
 #include "Settings.h"
 
+#include <bit>
+#include <complex>
+#include <numbers>
+
 namespace Binaural
 {
 	namespace
@@ -33,7 +37,7 @@ namespace Binaural
 		constexpr GUID          kClsid{ 0x3f8c2d61, 0x4b7a, 0x4e19, { 0x8d, 0x52, 0x71, 0xa9, 0x0e, 0x3b, 0xc4, 0x27 } };
 		constexpr GUID          kFoldClsid{ 0x3f8c2d63, 0x4b7a, 0x4e19, { 0x8d, 0x52, 0x71, 0xa9, 0x0e, 0x3b, 0xc4, 0x27 } };
 		constexpr GUID          kReverbClsid{ 0x3f8c2d64, 0x4b7a, 0x4e19, { 0x8d, 0x52, 0x71, 0xa9, 0x0e, 0x3b, 0xc4, 0x27 } };
-		constexpr float         kSpeakerSide = 0.93969262f, kSpeakerBack = 0.34202014f;
+		constexpr std::size_t   kTaps = 512, kBlockFft = 1024, kHrirFft = 4096, kDirections = 256;
 		constexpr double        kMatchSeconds = 2.0;
 		constexpr std::uint32_t kMixChannels = 6;
 		constexpr float         kFoldFront = 81.0f / 275.0f, kFoldCentre = 229.0f / 1100.0f, kFoldLfe = 1.0f / 11.0f, kFoldRearSame = 277.0f / 1100.0f, kFoldRearOther = 17.0f / 110.0f;
@@ -51,7 +55,8 @@ namespace Binaural
 			std::atomic<IPLHRTF>       handle;
 			std::atomic<std::uint32_t> users{ 0 };
 			std::string                file;
-			std::atomic<float>         reverbGain{ 0.0f };
+			std::atomic<bool>          wantDiffuse{ false };
+			std::atomic<const void*>   diffuse{ nullptr };
 		};
 
 		struct Library
@@ -163,45 +168,181 @@ namespace Binaural
 			return hrtf;
 		}
 
-		float MeasureReverb(IPLHRTF a_hrtf, std::uint32_t a_rate, std::uint32_t a_frames)
+		using Complex = std::complex<float>;
+
+		class Fft
 		{
-			constexpr std::size_t kLength = 8192;
-			const std::size_t     blocks = (kLength + a_frames - 1) / a_frames, length = blocks * a_frames;
-			std::vector<float>    pink(length, 0.0f), none(a_frames, 0.0f), left(a_frames), right(a_frames);
-			double                b0 = 0.0, b1 = 0.0, b2 = 0.0, power = 0.0, heard = 0.0;
-			for (std::size_t i = 0; i < length / 2; ++i) {
-				const double white = i == 0 ? 1.0 : 0.0;
-				b0 = 0.99765 * b0 + white * 0.0990460;
-				b1 = 0.96300 * b1 + white * 0.2965164;
-				b2 = 0.57000 * b2 + white * 1.0526913;
-				pink[i] = static_cast<float>(b0 + b1 + b2 + white * 0.1848);
-				power += static_cast<double>(pink[i]) * pink[i];
+		public:
+			explicit Fft(std::size_t a_size) :
+				size(a_size), order(a_size), twiddles(a_size / 2)
+			{
+				const int bits = std::countr_zero(a_size);
+				for (std::size_t i = 0; i < a_size; ++i) {
+					std::size_t r = 0;
+					for (int b = 0; b < bits; ++b) {
+						r |= ((i >> b) & 1) << (bits - 1 - b);
+					}
+					order[i] = r;
+				}
+				for (std::size_t i = 0; i < a_size / 2; ++i) {
+					const double angle = -2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(a_size);
+					twiddles[i] = Complex(static_cast<float>(std::cos(angle)), static_cast<float>(std::sin(angle)));
+				}
 			}
-			IPLAudioSettings          audio{ static_cast<IPLint32>(a_rate), static_cast<IPLint32>(a_frames) };
-			IPLBinauralEffectSettings settings{ a_hrtf };
-			IPLBinauralEffect         effect{ nullptr };
-			if (!a_hrtf || iplBinauralEffectCreate(g_context, &audio, &settings, &effect) != IPL_STATUS_SUCCESS) {
-				return 0.0f;
-			}
-			for (const float side : { -kSpeakerSide, kSpeakerSide }) {
-				iplBinauralEffectReset(effect);
-				for (std::size_t b = 0; b < blocks; ++b) {
-					float*                  in[1]{ pink.data() + b * a_frames };
-					float*                  out[2]{ left.data(), right.data() };
-					IPLAudioBuffer          inBuf{ 1, static_cast<IPLint32>(a_frames), in }, outBuf{ 2, static_cast<IPLint32>(a_frames), out };
-					IPLBinauralEffectParams params{};
-					params.direction = { side, 0.0f, kSpeakerBack };
-					params.interpolation = IPL_HRTFINTERPOLATION_BILINEAR;
-					params.spatialBlend = 1.0f;
-					params.hrtf = a_hrtf;
-					iplBinauralEffectApply(effect, &params, &inBuf, &outBuf);
-					for (std::uint32_t i = 0; i < a_frames; ++i) {
-						heard += static_cast<double>(left[i]) * left[i] + static_cast<double>(right[i]) * right[i];
+
+			void Run(Complex* a_data, bool a_inverse) const
+			{
+				for (std::size_t i = 0; i < size; ++i) {
+					if (i < order[i]) {
+						std::swap(a_data[i], a_data[order[i]]);
+					}
+				}
+				for (std::size_t len = 2; len <= size; len <<= 1) {
+					const std::size_t half = len / 2, step = size / len;
+					for (std::size_t start = 0; start < size; start += len) {
+						for (std::size_t k = 0; k < half; ++k) {
+							const Complex w = a_inverse ? std::conj(twiddles[k * step]) : twiddles[k * step];
+							const Complex t = w * a_data[start + k + half];
+							a_data[start + k + half] = a_data[start + k] - t;
+							a_data[start + k] += t;
+						}
+					}
+				}
+				if (a_inverse) {
+					const float scale = 1.0f / static_cast<float>(size);
+					for (std::size_t i = 0; i < size; ++i) {
+						a_data[i] *= scale;
 					}
 				}
 			}
+
+		private:
+			std::size_t              size;
+			std::vector<std::size_t> order;
+			std::vector<Complex>     twiddles;
+		};
+
+		struct Diffuse
+		{
+			std::vector<Complex> same, cross;
+			float                lowCoherence{ 0.0f }, highCoherence{ 0.0f };
+		};
+
+		const Fft& BlockFft()
+		{
+			static const Fft fft(kBlockFft);
+			return fft;
+		}
+
+		std::vector<float> FirFrom(const std::vector<float>& a_response)
+		{
+			const Fft            fft(kTaps);
+			std::vector<Complex> spectrum(kTaps);
+			for (std::size_t k = 0; k <= kTaps / 2; ++k) {
+				spectrum[k] = a_response[k];
+				if (k > 0 && k < kTaps / 2) {
+					spectrum[kTaps - k] = a_response[k];
+				}
+			}
+			fft.Run(spectrum.data(), true);
+			std::vector<float> taps(kTaps);
+			for (std::size_t i = 0; i < kTaps; ++i) {
+				const double window = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(kTaps));
+				taps[i] = static_cast<float>(spectrum[(i + kTaps / 2) % kTaps].real() * window);
+			}
+			return taps;
+		}
+
+		std::vector<Complex> BlockSpectrum(const std::vector<float>& a_taps)
+		{
+			std::vector<Complex> spectrum(kBlockFft);
+			for (std::size_t i = 0; i < a_taps.size(); ++i) {
+				spectrum[i] = a_taps[i];
+			}
+			BlockFft().Run(spectrum.data(), false);
+			return spectrum;
+		}
+
+		const Diffuse* BuildDiffuse(IPLHRTF a_hrtf, std::uint32_t a_rate, std::uint32_t a_frames)
+		{
+			IPLAudioSettings          audio{ static_cast<IPLint32>(a_rate), static_cast<IPLint32>(a_frames) };
+			IPLBinauralEffectSettings settings{ a_hrtf };
+			IPLBinauralEffect         effect{ nullptr };
+			if (!a_hrtf || a_rate == 0 || a_frames == 0 || iplBinauralEffectCreate(g_context, &audio, &settings, &effect) != IPL_STATUS_SUCCESS) {
+				return nullptr;
+			}
+			const std::size_t    blocks = (kHrirFft + a_frames - 1) / a_frames;
+			const std::size_t    bins = kHrirFft / 2 + 1;
+			const Fft            fft(kHrirFft);
+			std::vector<double>  powerLeft(bins, 0.0), powerRight(bins, 0.0), crossPower(bins, 0.0);
+			std::vector<float>   impulse(a_frames, 0.0f), left(a_frames), right(a_frames);
+			std::vector<Complex> earLeft(kHrirFft), earRight(kHrirFft);
+			const double         golden = std::numbers::pi * (3.0 - std::sqrt(5.0));
+			for (std::size_t d = 0; d < kDirections; ++d) {
+				const double y = 1.0 - 2.0 * (static_cast<double>(d) + 0.5) / static_cast<double>(kDirections);
+				const double ring = std::sqrt(1.0 - y * y), angle = golden * static_cast<double>(d);
+				iplBinauralEffectReset(effect);
+				std::fill(earLeft.begin(), earLeft.end(), Complex{});
+				std::fill(earRight.begin(), earRight.end(), Complex{});
+				for (std::size_t b = 0; b < blocks; ++b) {
+					std::fill(impulse.begin(), impulse.end(), 0.0f);
+					if (b == 0) {
+						impulse[0] = 1.0f;
+					}
+					float*                  in[1]{ impulse.data() };
+					float*                  out[2]{ left.data(), right.data() };
+					IPLAudioBuffer          inBuf{ 1, static_cast<IPLint32>(a_frames), in }, outBuf{ 2, static_cast<IPLint32>(a_frames), out };
+					IPLBinauralEffectParams params{};
+					params.direction = { static_cast<float>(ring * std::cos(angle)), static_cast<float>(y), static_cast<float>(ring * std::sin(angle)) };
+					params.interpolation = IPL_HRTFINTERPOLATION_NEAREST;
+					params.spatialBlend = 1.0f;
+					params.hrtf = a_hrtf;
+					iplBinauralEffectApply(effect, &params, &inBuf, &outBuf);
+					for (std::uint32_t i = 0; i < a_frames && b * a_frames + i < kHrirFft; ++i) {
+						earLeft[b * a_frames + i] = left[i];
+						earRight[b * a_frames + i] = right[i];
+					}
+				}
+				fft.Run(earLeft.data(), false);
+				fft.Run(earRight.data(), false);
+				for (std::size_t k = 0; k < bins; ++k) {
+					powerLeft[k] += std::norm(earLeft[k]);
+					powerRight[k] += std::norm(earRight[k]);
+					crossPower[k] += (earLeft[k] * std::conj(earRight[k])).real();
+				}
+			}
 			iplBinauralEffectRelease(&effect);
-			return heard > 0.0 ? static_cast<float>(std::sqrt(2.0 * power / heard)) : 0.0f;
+			const double       binHz = static_cast<double>(a_rate) / kHrirFft, nyquist = a_rate / 2.0, third = std::pow(2.0, 1.0 / 6.0);
+			std::vector<float> coherence(kTaps / 2 + 1), level(kTaps / 2 + 1);
+			double             levelPower = 0.0;
+			std::size_t        levelCount = 0;
+			for (std::size_t k = 0; k <= kTaps / 2; ++k) {
+				const double centre = (std::max)(static_cast<double>(k) * a_rate / kTaps, 20.0);
+				const auto   from = (std::min)(bins - 1, static_cast<std::size_t>(std::floor(centre / third / binHz)));
+				const auto   to = (std::min)(bins - 1, (std::max)(from, static_cast<std::size_t>(std::ceil(centre * third / binHz))));
+				double       l = 0.0, r = 0.0, c = 0.0;
+				for (std::size_t j = from; j <= to; ++j) {
+					l += powerLeft[j];
+					r += powerRight[j];
+					c += crossPower[j];
+				}
+				coherence[k] = l > 0.0 && r > 0.0 ? static_cast<float>(std::clamp(c / std::sqrt(l * r), -1.0, 1.0)) : 1.0f;
+				level[k] = static_cast<float>(std::sqrt((l + r) / (2.0 * static_cast<double>(to - from + 1) * kDirections)));
+				if (centre >= 100.0 && centre <= (std::min)(16000.0, nyquist)) {
+					levelPower += static_cast<double>(level[k]) * level[k];
+					++levelCount;
+				}
+			}
+			const float        average = levelCount && levelPower > 0.0 ? static_cast<float>(std::sqrt(levelPower / static_cast<double>(levelCount))) : 1.0f;
+			std::vector<float> same(kTaps / 2 + 1), cross(kTaps / 2 + 1);
+			for (std::size_t k = 0; k <= kTaps / 2; ++k) {
+				const float tone = average > 0.0f ? std::clamp(level[k] / average, 0.25f, 4.0f) : 1.0f;
+				const float turn = 0.5f * std::asin(coherence[k]);
+				same[k] = tone * std::cos(turn);
+				cross[k] = tone * std::sin(turn);
+			}
+			const auto bandOf = [&](double a_hz) { return coherence[(std::min)(kTaps / 2, static_cast<std::size_t>(std::lround(a_hz * kTaps / a_rate)))]; };
+			return new Diffuse{ BlockSpectrum(FirFrom(same)), BlockSpectrum(FirFrom(cross)), bandOf(200.0), bandOf(4000.0) };
 		}
 
 		void RebuildLoop();
@@ -225,7 +366,6 @@ namespace Binaural
 			const auto        handle = BuildHrtf(a_rate, a_frames, builtIn);
 			auto*      hrtf = handle ? new Hrtf{ a_rate, a_frames, handle } : nullptr;
 			if (hrtf) {
-				hrtf->reverbGain.store(MeasureReverb(handle, a_rate, a_frames));
 				logger::info("HRTF ready for {} Hz, {} frames", a_rate, a_frames);
 			}
 			g_library.hrtfs.emplace(key, hrtf);
@@ -265,8 +405,9 @@ namespace Binaural
 					if (!next) {
 						continue;
 					}
-					hrtf->reverbGain.store(MeasureReverb(next, hrtf->rate, hrtf->frames));
-					auto previous = hrtf->handle.exchange(next);
+					const Diffuse* fresh = hrtf->wantDiffuse.load() ? BuildDiffuse(next, hrtf->rate, hrtf->frames) : nullptr;
+					auto           previous = hrtf->handle.exchange(next);
+					const auto*    stale = fresh ? static_cast<const Diffuse*>(hrtf->diffuse.exchange(fresh)) : nullptr;
 					if (hrtf->file != file) {
 						hrtf->file = file;
 						logger::info("HRTF {} in use for {} Hz, {} frames ({} ms)", sofa.empty() ? "built-in" : file, hrtf->rate, hrtf->frames,
@@ -276,6 +417,7 @@ namespace Binaural
 						std::this_thread::sleep_for(1ms);
 					}
 					iplHRTFRelease(&previous);
+					delete stale;
 				}
 				if (!hrtfs.empty()) {
 					g_hrtfFailed = sofa.empty() && (custom || !file.empty());
@@ -683,32 +825,40 @@ namespace Binaural
 			const WAVEFORMATEX* in = a_inCount && a_in ? a_in->format : nullptr;
 			const WAVEFORMATEX* out = a_outCount && a_out ? a_out->format : nullptr;
 			working = false;
+			const Diffuse* diffuse = nullptr;
 			if (in && out && in->nChannels == 2 && out->nChannels == 2 && in->wBitsPerSample == 32 && out->wBitsPerSample == 32 && in->nSamplesPerSec > 0 && in->nSamplesPerSec == out->nSamplesPerSec &&
-				a_in->maxFrames > 0) {
+				a_in->maxFrames > 0 && a_in->maxFrames <= kBlockFft - kTaps + 1) {
 				frames = a_in->maxFrames;
 				rate = in->nSamplesPerSec;
-				ReleaseEffects();
 				if (auto* const hrtf = HrtfFor(in->nSamplesPerSec, frames)) {
-					IPLAudioSettings audio{ static_cast<IPLint32>(in->nSamplesPerSec), static_cast<IPLint32>(frames) };
-					hrtf->users.fetch_add(1);
-					IPLBinauralEffectSettings settings{ hrtf->handle.load() };
-					for (auto& effect : effects) {
-						if (iplBinauralEffectCreate(g_context, &audio, &settings, &effect) != IPL_STATUS_SUCCESS) {
-							effect = nullptr;
+					hrtf->wantDiffuse = true;
+					if (!hrtf->diffuse.load()) {
+						static std::mutex building;
+						std::scoped_lock  guard(building);
+						if (!hrtf->diffuse.load()) {
+							hrtf->users.fetch_add(1);
+							const Diffuse* made = BuildDiffuse(hrtf->handle.load(), rate, frames);
+							hrtf->users.fetch_sub(1);
+							const void* none = nullptr;
+							if (made && !hrtf->diffuse.compare_exchange_strong(none, made)) {
+								delete made;
+							}
 						}
 					}
-					hrtf->users.fetch_sub(1);
 					current = hrtf;
-					for (auto& buffer : buffers) {
-						buffer.assign(frames, 0.0f);
-					}
-					working = effects[0] && effects[1];
+					diffuse = static_cast<const Diffuse*>(hrtf->diffuse.load());
+					spectrum.assign(kBlockFft, Complex{});
+					shaped.assign(kBlockFft, Complex{});
+					overlapLeft.assign(kBlockFft, 0.0f);
+					overlapRight.assign(kBlockFft, 0.0f);
+					working = diffuse != nullptr;
 				}
 			}
 			logger::info("Reverb effect: in {} ch {} Hz {} bit, out {} ch, {} frames: {}", in ? in->nChannels : 0, in ? in->nSamplesPerSec : 0, in ? in->wBitsPerSample : 0, out ? out->nChannels : 0,
-				a_inCount && a_in ? a_in->maxFrames : 0, working ? "binaural ready" : "passed through");
+				a_inCount && a_in ? a_in->maxFrames : 0,
+				working ? std::format("diffuse ready (ear similarity {:.2f} at 200 Hz, {:.2f} at 4 kHz)", diffuse->lowCoherence, diffuse->highCoherence) : std::string("passed through"));
 			mix = 0.0f;
-			tail = false;
+			ResetEffects();
 			return S_OK;
 		}
 		virtual void __stdcall UnlockForProcess() {}
@@ -724,11 +874,12 @@ namespace Binaural
 			const auto* const src = static_cast<const float*>(a_in->buffer);
 			const bool        silentIn = a_in->flags == kSilent || !src;
 			const auto&       settings = Settings::GetSingleton();
-			const bool        on = working && a_enabled && n == frames && settings.enabled.load(std::memory_order_relaxed) && settings.binauralReverb.load(std::memory_order_relaxed);
-			const float       from = mix, to = on ? 1.0f : 0.0f;
+			const bool        usable = working && n > 0 && n <= frames;
+			const bool        on = usable && a_enabled && settings.enabled.load(std::memory_order_relaxed) && settings.binauralReverb.load(std::memory_order_relaxed);
+			const float       from = usable ? mix : 0.0f, to = on ? 1.0f : 0.0f;
 			mix = to;
 			if (from == 0.0f && to == 0.0f) {
-				if (tail) {
+				if (pending) {
 					ResetEffects();
 				}
 				if (silentIn) {
@@ -739,38 +890,38 @@ namespace Binaural
 				a_out->flags = kValid;
 				return;
 			}
-			if (silentIn && !tail && from == to) {
+			if (silentIn && !pending && from == to) {
 				a_out->flags = kSilent;
 				return;
 			}
-			auto& [inLeft, inRight, leftOfLeft, rightOfLeft, leftOfRight, rightOfRight] = buffers;
+			std::fill(spectrum.begin(), spectrum.end(), Complex{});
+			double heardIn = 0.0;
 			for (std::uint32_t i = 0; i < n; ++i) {
-				inLeft[i] = silentIn ? 0.0f : src[i * 2];
-				inRight[i] = silentIn ? 0.0f : src[i * 2 + 1];
+				const float l = silentIn ? 0.0f : src[i * 2], r = silentIn ? 0.0f : src[i * 2 + 1];
+				spectrum[i] = Complex(std::isfinite(l) ? l : 0.0f, std::isfinite(r) ? r : 0.0f);
+				heardIn += static_cast<double>(spectrum[i].real()) * spectrum[i].real() + static_cast<double>(spectrum[i].imag()) * spectrum[i].imag();
 			}
+			pending = silentIn ? (pending > n ? pending - n : 0) : static_cast<std::uint32_t>(kTaps);
+			const Fft& fft = BlockFft();
+			fft.Run(spectrum.data(), false);
 			current->users.fetch_add(1);
-			const IPLHRTF hrtf = current->handle.load();
-			const float   gain = current->reverbGain.load(std::memory_order_relaxed);
-			bool          remaining = false;
-			const std::array<std::array<float*, 3>, 2> sides{ { { inLeft.data(), leftOfLeft.data(), rightOfLeft.data() }, { inRight.data(), leftOfRight.data(), rightOfRight.data() } } };
-			for (std::size_t s = 0; s < 2; ++s) {
-				float*                  inData[1]{ sides[s][0] };
-				float*                  outData[2]{ sides[s][1], sides[s][2] };
-				IPLAudioBuffer          inBuf{ 1, static_cast<IPLint32>(n), inData }, outBuf{ 2, static_cast<IPLint32>(n), outData };
-				IPLBinauralEffectParams params{};
-				params.direction = { s == 0 ? -kSpeakerSide : kSpeakerSide, 0.0f, kSpeakerBack };
-				params.interpolation = IPL_HRTFINTERPOLATION_BILINEAR;
-				params.spatialBlend = 1.0f;
-				params.hrtf = hrtf;
-				remaining = iplBinauralEffectApply(effects[s], &params, &inBuf, &outBuf) == IPL_AUDIOEFFECTSTATE_TAILREMAINING || remaining;
+			const auto* const diffuse = static_cast<const Diffuse*>(current->diffuse.load());
+			for (std::size_t k = 0; k < kBlockFft; ++k) {
+				const Complex here = spectrum[k], mirror = std::conj(spectrum[(kBlockFft - k) % kBlockFft]);
+				const Complex left = (here + mirror) * 0.5f, right = (here - mirror) * Complex(0.0f, -0.5f);
+				const Complex outLeft = diffuse->same[k] * left + diffuse->cross[k] * right;
+				const Complex outRight = diffuse->cross[k] * left + diffuse->same[k] * right;
+				shaped[k] = outLeft + Complex(0.0f, 1.0f) * outRight;
 			}
 			current->users.fetch_sub(1);
-			tail = remaining;
-			double heardIn = 0.0, heardOut = 0.0;
+			fft.Run(shaped.data(), true);
+			double heardOut = 0.0;
+			for (std::size_t i = 0; i < kBlockFft; ++i) {
+				overlapLeft[i] += shaped[i].real();
+				overlapRight[i] += shaped[i].imag();
+			}
 			for (std::uint32_t i = 0; i < n; ++i) {
-				const double l = leftOfLeft[i] + leftOfRight[i], r = rightOfLeft[i] + rightOfRight[i];
-				heardIn += static_cast<double>(inLeft[i]) * inLeft[i] + static_cast<double>(inRight[i]) * inRight[i];
-				heardOut += (l * l + r * r) * gain * gain;
+				heardOut += static_cast<double>(overlapLeft[i]) * overlapLeft[i] + static_cast<double>(overlapRight[i]) * overlapRight[i];
 			}
 			const float before = match;
 			if (std::isfinite(heardIn) && std::isfinite(heardOut) && heardIn > 1e-9 * n) {
@@ -784,12 +935,16 @@ namespace Binaural
 			for (std::uint32_t i = 0; i < n; ++i) {
 				const float step = static_cast<float>(i + 1) / static_cast<float>(n);
 				const float wet = from + (to - from) * step;
-				const float level = gain * (before + (match - before) * step);
-				const float left = level * (leftOfLeft[i] + leftOfRight[i]), right = level * (rightOfLeft[i] + rightOfRight[i]);
-				dst[i * 2] = wet * (std::isfinite(left) ? left : 0.0f) + (1.0f - wet) * inLeft[i];
-				dst[i * 2 + 1] = wet * (std::isfinite(right) ? right : 0.0f) + (1.0f - wet) * inRight[i];
+				const float level = before + (match - before) * step;
+				const float left = level * overlapLeft[i], right = level * overlapRight[i];
+				const float dryLeft = silentIn ? 0.0f : src[i * 2], dryRight = silentIn ? 0.0f : src[i * 2 + 1];
+				dst[i * 2] = wet * (std::isfinite(left) ? left : 0.0f) + (1.0f - wet) * dryLeft;
+				dst[i * 2 + 1] = wet * (std::isfinite(right) ? right : 0.0f) + (1.0f - wet) * dryRight;
 			}
-
+			std::move(overlapLeft.begin() + n, overlapLeft.end(), overlapLeft.begin());
+			std::move(overlapRight.begin() + n, overlapRight.end(), overlapRight.begin());
+			std::fill(overlapLeft.end() - n, overlapLeft.end(), 0.0f);
+			std::fill(overlapRight.end() - n, overlapRight.end(), 0.0f);
 			a_out->flags = kValid;
 			g_reverbFrames.fetch_add(n, std::memory_order_relaxed);
 		}
@@ -797,37 +952,25 @@ namespace Binaural
 		virtual std::uint32_t __stdcall CalcOutputFrames(std::uint32_t a_frames) { return a_frames; }
 
 	private:
-		~Reverb() { ReleaseEffects(); }
+		~Reverb() = default;
 
 		void ResetEffects()
 		{
-			for (auto& effect : effects) {
-				if (effect) {
-					iplBinauralEffectReset(effect);
-				}
-			}
-			tail = false;
+			std::fill(overlapLeft.begin(), overlapLeft.end(), 0.0f);
+			std::fill(overlapRight.begin(), overlapRight.end(), 0.0f);
+			pending = 0;
 		}
 
-		void ReleaseEffects()
-		{
-			for (auto& effect : effects) {
-				if (effect) {
-					iplBinauralEffectRelease(&effect);
-				}
-			}
-		}
-
-		std::atomic<ULONG>                refs{ 1 };
-		bool                              working{ false };
-		bool                              tail{ false };
-		float                             mix{ 0.0f };
-		float                             match{ 1.0f };
-		double                            powerIn{ 0.0 }, powerOut{ 0.0 };
-		std::uint32_t                     frames{ 0 }, rate{ 48000 };
-		std::array<IPLBinauralEffect, 2>  effects{};
-		Hrtf*                             current{ nullptr };
-		std::array<std::vector<float>, 6> buffers;
+		std::atomic<ULONG>   refs{ 1 };
+		bool                 working{ false };
+		std::uint32_t        pending{ 0 };
+		float                mix{ 0.0f };
+		float                match{ 1.0f };
+		double               powerIn{ 0.0 }, powerOut{ 0.0 };
+		std::uint32_t        frames{ 0 }, rate{ 48000 };
+		Hrtf*                current{ nullptr };
+		std::vector<Complex> spectrum, shaped;
+		std::vector<float>   overlapLeft, overlapRight;
 	};
 
 	class Fold final
