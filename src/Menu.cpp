@@ -98,7 +98,7 @@ namespace Menu
 		void RenderHrtfs()
 		{
 			auto& settings = Settings::GetSingleton();
-			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in (real person)", "SADIE II D1 (dummy head)", "SADIE II D2 (mannequin)" };
+			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in (CIPIC subject 124, real person)", "SADIE II D1 (KU100 dummy head)", "SADIE II D2 (KEMAR mannequin)" };
 			ui::TextUnformatted("HRTF");
 			static std::vector<std::string> files;
 			static bool                     open = false;

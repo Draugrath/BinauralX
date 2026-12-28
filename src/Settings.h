@@ -116,7 +116,7 @@ public:
 	std::atomic<bool>  log{ false };
 	std::atomic<int>   hrtf{ 0 };
 	std::atomic<bool>  rmsNormalization{ true };
-	std::atomic<bool>  binauralDiffuseReverb{ false };
+	std::atomic<bool>  binauralDiffuseReverb{ true };
 	std::atomic<float> volume{ 1.0f };
 	std::atomic<float> distanceEffect{ 0.2f };
 	std::atomic<bool>  perspectiveCorrection{ false };
