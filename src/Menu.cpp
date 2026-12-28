@@ -200,9 +200,9 @@ namespace Menu
 			}
 			Tooltip("Root-mean-square normalization: normalizes the HRTF volume to ensure similar volume from all directions, based on the root-mean-square value of each HRTF.");
 			ui::SameLine();
-			bool reverb = settings.binauralReverb;
-			if (ui::Checkbox("Binaural Reverb", &reverb)) {
-				settings.binauralReverb = reverb;
+			bool reverb = settings.binauralDiffuseReverb;
+			if (ui::Checkbox("Binaural Diffuse Reverb", &reverb)) {
+				settings.binauralDiffuseReverb = reverb;
 				settings.Save();
 			}
 			Tooltip("Makes the game's reverb reach your ears the way a room's echo does, from all around you, using the HRTF's average over all directions, so the room sound is around you instead of inside your head. The reverb keeps its loudness.");

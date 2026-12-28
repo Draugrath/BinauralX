@@ -438,7 +438,7 @@ namespace Hrtf
 				live = g_voices.size();
 			}
 			logger::info("Last 10 s: {} 3D calculations, {} binaural updates, {} plain updates, {} directions kept for another sound, {} other sends ({} without destination); voices with the effect {} live, {} made, {} failed; "
-						 "{:.1f} s binaural audio, {:.1f} s passed through, {:.1f} s binaural reverb; effect locks {} ({} not binaural); effect time {:.1f} ms ({:.3f} % of one core)",
+						 "{:.1f} s binaural audio, {:.1f} s passed through, {:.1f} s binaural diffuse reverb; effect locks {} ({} not binaural); effect time {:.1f} ms ({:.3f} % of one core)",
 				g_calcs.exchange(0), g_binauralSets.exchange(0), g_plainSets.exchange(0), g_otherSounds.exchange(0), g_otherSets.exchange(0), g_nullDest.exchange(0), live, g_voicesMade.load(), g_voicesFailed.load(),
 				c.binauralFrames / 48000.0, c.passFrames / 48000.0, c.reverbFrames / 48000.0, c.locks, c.badLocks, c.effectMs, c.effectMs / 100.0);
 			const auto mix = Binaural::TakeMix();
@@ -1006,10 +1006,10 @@ namespace Hrtf
 				const auto        result = g_createSubmixVoice(a_engine, a_voice, a_channels, a_rate, a_flags, a_stage, a_sends, &chain);
 				reverb->Release();
 				if (SUCCEEDED(result) && a_voice && *a_voice) {
-					logger::info("Game reverb found ({} effects, {} Hz): binaural reverb added", a_chain->count, a_rate);
+					logger::info("Game reverb found ({} effects, {} Hz): binaural diffuse reverb added", a_chain->count, a_rate);
 					return result;
 				}
-				logger::error("Reverb with the binaural reverb failed (0x{:X}); made without it", static_cast<std::uint32_t>(result));
+				logger::error("Reverb with the binaural diffuse reverb failed (0x{:X}); made without it", static_cast<std::uint32_t>(result));
 			}
 			return g_createSubmixVoice(a_engine, a_voice, a_channels, a_rate, a_flags, a_stage, a_sends, a_chain);
 		}

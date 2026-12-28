@@ -792,7 +792,7 @@ namespace Binaural
 			}
 			*r = Registration{};
 			r->clsid = kReverbClsid;
-			wcscpy_s(r->name, L"BinauralX reverb");
+			wcscpy_s(r->name, L"BinauralX diffuse reverb");
 			wcscpy_s(r->copyright, L"Steam Audio (c) Valve Corporation, Apache-2.0");
 			r->major = 1;
 			r->flags = kFlags;
@@ -875,7 +875,7 @@ namespace Binaural
 			const bool        silentIn = a_in->flags == kSilent || !src;
 			const auto&       settings = Settings::GetSingleton();
 			const bool        usable = working && n > 0 && n <= frames;
-			const bool        on = usable && a_enabled && settings.enabled.load(std::memory_order_relaxed) && settings.binauralReverb.load(std::memory_order_relaxed);
+			const bool        on = usable && a_enabled && settings.enabled.load(std::memory_order_relaxed) && settings.binauralDiffuseReverb.load(std::memory_order_relaxed);
 			const float       from = usable ? mix : 0.0f, to = on ? 1.0f : 0.0f;
 			mix = to;
 			if (from == 0.0f && to == 0.0f) {
