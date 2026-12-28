@@ -594,7 +594,8 @@ namespace Binaural
 		virtual void __stdcall UnlockForProcess() {}
 		virtual void __stdcall Process(std::uint32_t a_inCount, const ProcessBuffer* a_in, std::uint32_t a_outCount, ProcessBuffer* a_out, BOOL a_enabled)
 		{
-			const Timer timer;
+			const Timer          timer;
+			const FlushDenormals flush;
 			if (!a_inCount || !a_in || !a_outCount || !a_out || !a_out->buffer) {
 				return;
 			}
