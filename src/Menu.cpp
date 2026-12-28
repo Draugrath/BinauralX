@@ -260,7 +260,7 @@ namespace Menu
 				settings.log = log;
 				settings.Save();
 			}
-			Tooltip("Writes a summary to the log every 10 seconds (binaural audio time, sounds processed and CPU use).");
+			Tooltip("Writes a summary to the log every 10 seconds (binaural audio time, sounds processed, conflicts and CPU use).");
 		}
 
 		void __stdcall Render()
