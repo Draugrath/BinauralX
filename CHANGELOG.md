@@ -10,19 +10,21 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Binaural Diffuse Reverb (`bBinauralDiffuseReverb`, on by default): the game's reverb reaches your ears from all around you,
   like a room's echo, using the HRTF's average over all directions, at the same loudness.
 - Loudness calibration of each head: a fixed gain (the same for every direction) so 3D sounds are as loud as in the game at
-  Volume 1.0. Always on, no setting. A custom SOFA file keeps its own level.
+  Volume 1.0. Always on, no setting.
 
 ### Changed
 - The "HRTF volume" slider (`fHRTFVolume`) is replaced by "Volume" (`fVolume`, 0.0 to 5.0, default 1.0): it changes all
   sounds and their echo by the same amount, 3D sounds and all other sounds (your own footsteps, wind and room tone, menus,
   music). At 1.0, 3D sounds are as loud as in the game.
-- Steam Audio built-in is now the default HRTF. The HRTF numbers changed: 0 Steam Audio built-in, 1 SADIE II D1, 2 SADIE II D2,
-  3 your own SOFA file (was 4). An old `BinauralX.ini` with `iHRTF = 3` now means your own SOFA file, so use the new INI.
+- Steam Audio built-in is now the default HRTF. The HRTF numbers changed: 0 Steam Audio built-in, 1 SADIE II D1, 2 SADIE II D2.
+  An old `BinauralX.ini` with `iHRTF` 2 or higher now picks SADIE II D2, so use the new INI.
 - Shorter HRTF names in the menu: "Steam Audio built-in (CIPIC subject 124, real person)", "SADIE II D1 (KU100 dummy head)",
   "SADIE II D2 (KEMAR mannequin, if you want to hear NPC voices more centered)".
 
 ### Removed
 - The HRTFs "SADIE II Database, subject H12" and "BinauralX balanced".
+- Using your own HRTF: `.sofa` files in `SKSE/Plugins/BinauralX` are no longer listed in the menu, and `sCustomHRTF` is
+  no longer read.
 
 ## [1.1.4] - 2026-12-27
 

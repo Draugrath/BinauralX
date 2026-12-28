@@ -13,7 +13,6 @@ public:
 
 	static constexpr const char* kPath = "Data/SKSE/Plugins/BinauralX.ini";
 	static constexpr int         kHrtfCount = 3;
-	static constexpr int         kCustomHrtf = kHrtfCount;
 	static constexpr float       kMaxVolume = 5.0f;
 	static constexpr float       kMinScreenDistance = 30.0f;
 	static constexpr float       kMaxScreenDistance = 400.0f;
@@ -41,9 +40,7 @@ public:
 			} else if (key == "bBinauralDiffuseReverb") {
 				binauralDiffuseReverb = on;
 			} else if (key == "iHRTF") {
-				hrtf = std::clamp(std::atoi(value.c_str()), 0, kCustomHrtf);
-			} else if (key == "sCustomHRTF") {
-				SetCustomHrtf(value);
+				hrtf = std::clamp(std::atoi(value.c_str()), 0, kHrtfCount - 1);
 			} else if (key == "fDistanceEffect") {
 				distanceEffect = std::clamp(std::strtof(value.c_str(), nullptr), 0.0f, 1.0f);
 			} else if (key == "fVolume") {
@@ -69,9 +66,6 @@ public:
 		SetBool(text, "bEnabled", enabled);
 		if (const auto old = Find(text, "iHRTF"); !old || std::atoi(old->value.c_str()) != hrtf) {
 			Set(text, "iHRTF", std::format("{}", hrtf.load()));
-		}
-		if (const auto custom = CustomHrtf(), saved = SavedText(text, "sCustomHRTF"); custom != saved) {
-			Set(text, "sCustomHRTF", custom);
 		}
 		SetBool(text, "bRMSNormalization", rmsNormalization);
 		SetBool(text, "bBinauralDiffuseReverb", binauralDiffuseReverb);
@@ -100,18 +94,6 @@ public:
 		}
 	}
 
-	std::string CustomHrtf() const
-	{
-		std::scoped_lock guard(customLock);
-		return customHrtf;
-	}
-
-	void SetCustomHrtf(const std::string& a_file)
-	{
-		std::scoped_lock guard(customLock);
-		customHrtf = a_file;
-	}
-
 	std::atomic<bool>  enabled{ true };
 	std::atomic<bool>  log{ false };
 	std::atomic<int>   hrtf{ 0 };
@@ -124,9 +106,6 @@ public:
 	std::atomic<float> screenSize{ 0.0f };
 
 private:
-	mutable std::mutex customLock;
-	std::string        customHrtf;
-
 	struct Entry
 	{
 		std::size_t begin, size;
@@ -148,12 +127,6 @@ private:
 			start = end + 1;
 		}
 		return found;
-	}
-
-	static std::string SavedText(const std::string& a_text, std::string_view a_key)
-	{
-		const auto entry = Find(a_text, a_key);
-		return entry ? entry->value : std::string{};
 	}
 
 	static void Set(std::string& a_text, std::string_view a_key, const std::string& a_value)

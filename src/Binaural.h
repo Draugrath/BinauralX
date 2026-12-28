@@ -61,5 +61,4 @@ namespace Binaural
 
 	void                     RebuildHrtfs();
 	bool                     HrtfFailed();
-	std::vector<std::string> CustomHrtfs();
 }

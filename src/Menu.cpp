@@ -100,17 +100,9 @@ namespace Menu
 			auto& settings = Settings::GetSingleton();
 			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in (CIPIC subject 124, real person)", "SADIE II D1 (KU100 dummy head)", "SADIE II D2 (KEMAR mannequin, if you want to hear NPC voices more centered)" };
 			ui::TextUnformatted("HRTF");
-			static std::vector<std::string> files;
-			static bool                     open = false;
-			const int                       current = std::clamp(settings.hrtf.load(), 0, Settings::kCustomHrtf);
-			const auto                      custom = settings.CustomHrtf();
-			const auto                      name = current == Settings::kCustomHrtf ? std::format("Custom: {}", custom.empty() ? "no file" : custom) : std::string(kHrtfs[current]);
+			const int current = std::clamp(settings.hrtf.load(), 0, Settings::kHrtfCount - 1);
 			ui::SetNextItemWidth(-1.0f);
-			if (ui::BeginCombo("##HRTF", name.c_str())) {
-				if (!open) {
-					files = Binaural::CustomHrtfs();
-				}
-				open = true;
+			if (ui::BeginCombo("##HRTF", kHrtfs[current])) {
 				for (int i = 0; i < Settings::kHrtfCount; ++i) {
 					if (ui::Selectable(kHrtfs[i], i == current) && i != current) {
 						settings.hrtf = i;
@@ -118,20 +110,9 @@ namespace Menu
 						settings.Save();
 					}
 				}
-				for (const auto& file : files) {
-					const bool selected = current == Settings::kCustomHrtf && file == custom;
-					if (ui::Selectable(std::format("Custom: {}##{}", file, file).c_str(), selected) && !selected) {
-						settings.SetCustomHrtf(file);
-						settings.hrtf = Settings::kCustomHrtf;
-						Binaural::RebuildHrtfs();
-						settings.Save();
-					}
-				}
 				ui::EndCombo();
-			} else {
-				open = false;
 			}
-			Tooltip("The head used for the HRTF. Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the volume if the sound is too loud or too quiet.\n\nTo use your own HRTF, put its .sofa file in SKSE/Plugins/BinauralX and choose it in this list.");
+			Tooltip("The head used for the HRTF. Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the volume if the sound is too loud or too quiet.");
 			if (Binaural::HrtfFailed()) {
 				ui::PushTextWrapPos(0.0f);
 				ui::TextColored(kOrange, "%s", "This HRTF could not be loaded, so Steam Audio's built-in one is used. See BinauralX.log.");
