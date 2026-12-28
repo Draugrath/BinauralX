@@ -6,7 +6,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [1.2.0] - 2026-12-27
 
 ### Added
-- The HRTF "SADIE II Database, subject D2 (KEMAR mannequin)".
+- The HRTF "SADIE II D2 (mannequin)".
 - Binaural Diffuse Reverb (`bBinauralDiffuseReverb`, off by default): the game's reverb reaches your ears from all around you,
   like a room's echo, using the HRTF's average over all directions, at the same loudness.
 - Loudness calibration of each head: a fixed gain (the same for every direction) so 3D sounds are as loud as in the game at
@@ -18,6 +18,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
   music). At 1.0, 3D sounds are as loud as in the game.
 - Steam Audio built-in is now the default HRTF. The HRTF numbers changed: 0 Steam Audio built-in, 1 SADIE II D1, 2 SADIE II D2,
   3 your own SOFA file (was 4). An old `BinauralX.ini` with `iHRTF = 3` now means your own SOFA file, so use the new INI.
+- Shorter HRTF names in the menu: "Steam Audio built-in (real person)", "SADIE II D1 (dummy head)", "SADIE II D2 (mannequin)".
 
 ### Removed
 - The HRTFs "SADIE II Database, subject H12" and "BinauralX balanced".

@@ -98,7 +98,7 @@ namespace Menu
 		void RenderHrtfs()
 		{
 			auto& settings = Settings::GetSingleton();
-			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in (CIPIC HRTF Database, subject 124, real person)", "SADIE II Database, subject D1 (KU100 dummy head)", "SADIE II Database, subject D2 (KEMAR mannequin)" };
+			constexpr std::array<const char*, Settings::kHrtfCount> kHrtfs{ "Steam Audio built-in (real person)", "SADIE II D1 (dummy head)", "SADIE II D2 (mannequin)" };
 			ui::TextUnformatted("HRTF");
 			static std::vector<std::string> files;
 			static bool                     open = false;
@@ -131,7 +131,7 @@ namespace Menu
 			} else {
 				open = false;
 			}
-			Tooltip("The head used for the HRTF. CIPIC: Center for Image Processing and Integrated Computing (University of California, Davis). SADIE: Spatial Audio For Domestic Interactive Entertainment (University of York). Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the volume if the sound is too loud or too quiet.\n\nTo use your own HRTF, put its .sofa file in SKSE/Plugins/BinauralX and choose it in this list.");
+			Tooltip("The head used for the HRTF. Each HRTF has its own tone, and some make 3D sounds (voices, footsteps, creatures) a little louder or quieter than others. Choose the one that sounds best to you, then adjust the volume if the sound is too loud or too quiet.\n\nTo use your own HRTF, put its .sofa file in SKSE/Plugins/BinauralX and choose it in this list.");
 			if (Binaural::HrtfFailed()) {
 				ui::PushTextWrapPos(0.0f);
 				ui::TextColored(kOrange, "%s", "This HRTF could not be loaded, so Steam Audio's built-in one is used. See BinauralX.log.");
