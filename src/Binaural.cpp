@@ -45,9 +45,9 @@ namespace Binaural
 		IPLContext            g_context{ nullptr };
 		std::filesystem::path g_folder;
 
-		constexpr std::array<const char*, Settings::kHrtfCount> kSofaFiles{ "", "sadie_d1.sofa", "sadie_d1_mirrored.sofa", "sadie_d2.sofa" };
-		constexpr std::array<float, Settings::kHrtfCount>       kCalibrationGainRms{ 0.99f, 3.07f, 2.93f, 3.87f };
-		constexpr std::array<float, Settings::kHrtfCount>       kCalibrationGainRaw{ -0.42f, 2.44f, 2.24f, 3.39f };
+		constexpr std::array<const char*, Settings::kHrtfCount> kSofaFiles{ "", "sadie_d1.sofa", "sadie_d2.sofa" };
+		constexpr std::array<float, Settings::kHrtfCount>       kCalibrationGainRms{ 0.99f, 3.07f, 3.87f };
+		constexpr std::array<float, Settings::kHrtfCount>       kCalibrationGainRaw{ -0.42f, 2.44f, 3.39f };
 
 		struct Hrtf
 		{
